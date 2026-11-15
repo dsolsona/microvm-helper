@@ -1,0 +1,6 @@
+This project includes code extracted from Almanac (https://github.com/dsolsona/almanac),
+revision b40df5b, distributed under the Apache License, Version 2.0.
+
+The Firecracker launcher and Tern helpers have been modified to support standalone
+installation, repository profiles, optional tools, guest hooks, multiple codebases,
+independent prepared bases, shared lifecycle state and a separate network range.

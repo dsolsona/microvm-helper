@@ -1,0 +1,134 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def profile(directory, **overrides):
+    result = dict(repo=str(directory), packages=[], dependencies=[],
+                  repositories={}, hooks={}, vm=dict(cpus=2, memory_mib=4096, disk_gib=20),
+                  docker=False, codex=False, tern=False, github_auth=False, codex_auth=False)
+    result.update(overrides)
+    return result
+
+
+def shell(program, directory, settings=None, *args):
+    return subprocess.run(['bash', '-c', 'source "$1"\nshift\n' + program,
+                           'test', str(ROOT / 'microvm_helper/launcher.sh'), *args],
+                          env=dict(os.environ, MICROVM_STATE_DIR=str(directory / 'state'),
+                                   MICROVM_PROFILE=json.dumps(settings or profile(directory))),
+                          capture_output=True, text=True, timeout=15)
+
+
+class LauncherTests(unittest.TestCase):
+    def test_guest_session_probe_uses_guest_python_without_host_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.codex').mkdir()
+            (root / '.codex/microvm-terminal-tern').touch()
+            result = shell(r'''ssh_guest() {
+    [[ $2 == 'if test '* ]] || return 98
+    local command=${2//\/home\/dev/$repo}
+    env -u python bash -uc 'python3() { return 0; }; eval "$1"' test "$command"
+}
+launch_agent''', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_hooks_are_streamed_to_the_guest_without_host_execution(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.microvm.d').mkdir()
+            sentinel = root / 'host-execution'
+            program = f'touch {sentinel}\n'
+            (root / '.microvm.d/base.sh').write_text(program)
+            result = shell('ssh_guest() { cat; }; run_hook base', root,
+                           profile(root, hooks={'base': 'base.sh'}))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, program)
+            self.assertFalse(sentinel.exists())
+
+    def test_readonly_lifecycle_needs_no_repo_no_optional_runtime_and_no_state_writes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for action in ('list', 'status'):
+                args = [] if action == 'list' else ['absent']
+                result = subprocess.run([str(ROOT / 'microvm'), action, *args], cwd=root,
+                                        env=dict(os.environ, MICROVM_STATE_DIR=str(root / 'state')),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((root / 'state').exists())
+
+    def test_names_share_one_allocator_and_never_use_almanac_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = shell('''mkdir -p "$base"
+for worker in one two; do
+    select_instance "$worker"
+    mkdir -p "$state"
+    reserve_network
+    printf '%s %s %s\n' "$name" "$guest" "$tap"
+done''', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ['one 192.168.224.6 mvfc1', 'two 192.168.224.10 mvfc2'])
+
+    def test_plain_run_uses_shell_without_codex_tern_or_login_transfer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'state/bases/fixture/base-image').mkdir(parents=True)
+            result = shell('''dependency_fingerprint() { echo fixture; }
+check() { :; }
+setup() { echo setup; }
+start() { echo start; }
+check_local_tern() { echo unexpected-tern; exit 99; }
+launch_agent() { echo unexpected-agent; exit 99; }
+ssh_guest() { printf '%s\n' "$*"; }
+main run plain''', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines()[:2], ['setup', 'start'])
+            self.assertIn('/home/dev/workspace/.worktrees/codex', result.stdout)
+
+    def test_missing_base_fails_without_reserving_name_or_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            result = shell('check() { :; }; main setup worker', root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('base', result.stderr)
+            self.assertFalse((root / 'state').exists())
+
+    def test_named_delete_is_required_and_unsafe_names_are_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for args in (['delete'], ['status', '../escape'], ['status', 'a;touch'], ['status', 'X']):
+                result = shell('main "$@"', root, None, *args)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((root / 'state').exists())
+
+    def test_existing_worker_uses_saved_tool_profile(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            worker = root / 'state/instances/native'
+            worker.mkdir(parents=True)
+            (worker / 'profile.json').write_text(json.dumps(profile(
+                root, codex=True, tern=True, project_id='legacy-repo',
+                vm=dict(cpus=2, memory_mib=4096, disk_gib=80))))
+            (worker / 'ready').touch()
+            result = shell('''check() { :; }
+dependency_fingerprint() { echo 'unexpected source lookup' >&2; return 99; }
+check_local_tern() { echo preflight; }
+check_legacy_agent() { :; }
+start() { echo start; }
+prepare_tern() { echo prepare; }
+restore_tern_agent() { echo restore; }
+launch_agent() { echo launch; }
+connect_tern() { echo connect; }
+main codex native''', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), ['preflight', 'start', 'prepare', 'restore', 'launch', 'connect'])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,20 @@
+[project]
+name = "microvm-helper"
+version = "0.1.0"
+description = "Persistent Firecracker development workers with per-repository profiles"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = []
+
+[project.scripts]
+microvm = "microvm_helper.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+source-include = ["Makefile", "microvm", "install.sh", "tests/**", "examples/**", "docs/**"]

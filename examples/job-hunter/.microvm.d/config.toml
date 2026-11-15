@@ -1,0 +1,9 @@
+# Plain SSH development VM. Add the Ubuntu packages your project actually needs.
+packages = ["python3-venv", "python3-pip"]
+
+# Optional: docker = true, codex = true, tern = true, codex_auth = true,
+# github_auth = true (each must be its own TOML line, before any table).
+# dependencies = ["requirements.txt"]
+
+[hooks]
+base = "base.sh"

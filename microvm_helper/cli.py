@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Portable Firecracker development workers; see README.md."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+from . import config
+
+
+def _main():
+    args = sys.argv[1:] or ['--help']
+    if args[0] in ('--help', '-h', 'help'):
+        os.execvpe('bash', ['bash', str(ROOT / 'launcher.sh'), '--help'],
+                   dict(os.environ, MICROVM_PYTHON=sys.executable))
+    source = Path.cwd()
+    index = 1
+    name = None
+    if index < len(args) and not args[index].startswith('--'):
+        name = args[index]
+        index += 1
+    seen = set()
+    while index < len(args):
+        option = args[index]
+        if option == '--rebuild' and args[0] == 'base' and option not in seen:
+            seen.add(option)
+            index += 1
+            continue
+        if option not in ('--repo', '--prompt') or option in seen or index + 1 >= len(args):
+            raise ValueError(f'unknown, duplicate or incomplete option: {option}')
+        seen.add(option)
+        if option == '--repo':
+            source = Path(args[index + 1])
+        index += 2
+    if name is not None and not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', name):
+        raise ValueError('NAME must be 1..32 lowercase letters, digits or hyphens')
+    if args[0] == 'init':
+        repo = config.checkout(source)
+        directory = repo / '.microvm.d'
+        directory.mkdir(exist_ok=True)
+        with (directory / 'config.toml').open('x') as file:
+            file.write(config.DEFAULT)
+        print(f'Created {directory / "config.toml"}')
+        return
+    saved = config.state_directory() / 'instances' / (name or '') / 'profile.json'
+    if args[0] in ('list', 'status', 'stop', 'delete', 'start', 'ssh', 'codex', 'collect', 'check'):
+        # Global worker lifecycle still works when its source checkout has moved.
+        profile = dict.fromkeys(config.FLAGS, False)
+        profile.update(repo=str(source.resolve()), packages=[],
+                       dependencies=[], repositories={}, hooks={},
+                       vm=dict(cpus=2, memory_mib=4096, disk_gib=20))
+    elif args[0] in ('run', 'setup') and name and saved.is_file():
+        profile = json.loads(saved.read_text())
+    else:
+        profile = config.load(source)
+    if args[0] == 'config':
+        print(json.dumps(profile, indent=2))
+        return
+    env = dict(os.environ, MICROVM_PROFILE=json.dumps(profile), MICROVM_PYTHON=sys.executable)
+    os.execvpe('bash', ['bash', str(ROOT / 'launcher.sh'), *args], env)
+
+
+def main():
+    try:
+        _main()
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(f'microvm: {error}')
