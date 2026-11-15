@@ -10,7 +10,7 @@ from test_launcher import ROOT, profile
 
 
 class SnapshotTests(unittest.TestCase):
-    def test_multiple_dirty_repos_are_independent_and_all_results_can_be_collected(self):
+    def test_multiple_dirty_repos_resume_copy_and_collect_independently(self):
         with tempfile.TemporaryDirectory(prefix='microvm-snapshots-') as directory:
             root = Path(directory)
             primary, sibling, guest, tools, state = (root / x for x in ('primary', 'sibling', 'guest', 'tools', 'state'))
@@ -47,6 +47,8 @@ sys.exit(subprocess.run(['bash', '-c', command], input=program, text=True, env=e
 import os, shutil, sys
 home = os.environ['GUEST_HOME']
 args = sys.argv[3:]
+if os.environ.get('FAIL_SHARED_COPY') and '/snapshots/shared/' in args[0]:
+    sys.exit(42)
 destination = args[-1].replace('dev:/home/dev', home)
 for source in args[:-1]:
     shutil.copy(source.replace('dev:/home/dev', home), destination)
@@ -56,7 +58,8 @@ for source in args[:-1]:
                 tool.chmod(0o700)
             settings = profile(primary, repositories={'shared': str(sibling)})
             env = dict(os.environ, MICROVM_PROFILE=json.dumps(settings), MICROVM_STATE_DIR=str(state),
-                       GUEST_HOME=str(guest), PATH=str(tools) + os.pathsep + os.environ['PATH'])
+                       GUEST_HOME=str(guest), FAIL_SHARED_COPY='1',
+                       PATH=str(tools) + os.pathsep + os.environ['PATH'])
             program = '''source "$1"
 name=fixture
 copy_checkout
@@ -64,7 +67,19 @@ collect
 '''
             result = subprocess.run(['bash', '-c', program, 'test', str(ROOT / 'microvm_helper/launcher.sh')],
                                     env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertTrue((guest / 'workspace/.git').is_dir())
+            self.assertFalse((guest / 'repos/shared').exists())
+            snapshot = state / 'snapshots/workspace'
+            original = {path.name: path.read_bytes() for path in snapshot.iterdir()}
+            (primary / 'tracked.txt').write_text('later host edit')
+            subprocess.run(['git', '-C', str(primary), 'add', 'tracked.txt'], check=True)
+            subprocess.run(['git', '-C', str(primary), 'commit', '-qm', 'later host commit'], check=True)
+            env.pop('FAIL_SHARED_COPY')
+            result = subprocess.run(['bash', '-c', program, 'test', str(ROOT / 'microvm_helper/launcher.sh')],
+                                    env=env, capture_output=True, text=True, timeout=20)
             self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(original, {path.name: path.read_bytes() for path in snapshot.iterdir()})
             for label, target, expected in (('workspace', guest / 'workspace', 'primary'),
                                              ('shared', guest / 'repos/shared', 'sibling')):
                 work = target / '.worktrees/codex'

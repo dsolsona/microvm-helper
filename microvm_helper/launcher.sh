@@ -365,8 +365,9 @@ PY
     sudo iptables -w -A "$chain" -j DROP
     sudo iptables -w -I FORWARD 1 -i "$tap" -j "$chain"
     sudo iptables -w -I FORWARD 1 -o "$tap" -d "$guest/32" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    # Insert rejection first so concurrent workers cannot put it above our acceptance rule.
+    sudo iptables -w -I INPUT 1 -i "$tap" -j REJECT
     sudo iptables -w -I INPUT 1 -i "$tap" -s "$guest/32" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
-    sudo iptables -w -I INPUT 2 -i "$tap" -j REJECT
     sudo iptables -w -t nat -A POSTROUTING -s "$guest/32" ! -o "$tap" -j MASQUERADE
 }
 
@@ -801,6 +802,7 @@ copy_checkout() {
 
 copy_one_checkout() {
     local repo=$1 destination=$2 snapshot=$state/snapshots/$3
+    [[ ! -f $snapshot/copied ]] || return 0
     mkdir -p "$snapshot"
     # The bundle gives the guest its own Git database, including linked-worktree sources.
     git -C "$repo" bundle create "$snapshot/repo.bundle" --all
@@ -869,6 +871,7 @@ if config['remote']:
 PY
 rm /home/dev/repo.bundle /home/dev/repo-head /home/dev/checkout.tar.gz /home/dev/git-config.json
 GUEST
+    touch "$snapshot/copied"
 }
 
 ensure_github_cli() {
@@ -995,12 +998,15 @@ setup() {
     if (( codex )); then configure_guest_codex; fi
     if [[ ${1:-} != seed ]]; then
         if (( codex_auth )); then
-        local auth=${CODEX_HOME:-$HOME/.codex}/auth.json
+        local auth=${CODEX_HOME:-$HOME/.codex}/auth.json auth_status=0
         if [[ -s $auth ]]; then
             # Copy once, never replace guest credentials that may have refreshed independently.
-            if ! ssh_guest dev test -s /home/dev/.codex/auth.json; then
-                ssh_guest dev 'umask 077; cat > /home/dev/.codex/auth.json' < "$auth"
-            fi
+            ssh_guest dev test -s /home/dev/.codex/auth.json || auth_status=$?
+            case "$auth_status" in
+                0) ;;
+                1) ssh_guest dev 'umask 077; cat > /home/dev/.codex/auth.json' < "$auth" ;;
+                *) fail 'could not inspect guest Codex login; existing credentials preserved' ;;
+            esac
             ssh_guest dev codex login status
         else
             printf 'No file-based host login; inside the guest run: codex login --device-auth\n'

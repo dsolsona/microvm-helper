@@ -255,6 +255,9 @@ SSH host keys and machine identity from the copied disk. Keep reusable dependenc
 in `/opt`, `/usr/local` or Docker cache volumes. Use `setup.sh` for per-worker
 virtualenvs, symlinks or generated configuration. A setup hook must tolerate a
 retry after a failed setup; completed setup is not rerun on ordinary start/run.
+Setup retries skip completed repository copies and preserve their original source
+snapshots. An unfinished guest checkout is preserved for inspection rather than
+overwritten.
 
 Base hooks must remove every Docker container before sealing and keep only
 dependency cache volumes. The launcher lists retained volumes. Hooks are trusted

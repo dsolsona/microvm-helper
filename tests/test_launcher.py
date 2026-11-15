@@ -25,6 +25,47 @@ def shell(program, directory, settings=None, *args):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_codex_login_copy_preserves_existing_credentials_and_aborts_on_ssh_errors(self):
+        for probe_status in (255, 0, 1):
+            with self.subTest(probe_status=probe_status), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'host').mkdir()
+                (root / 'host/auth.json').write_text('host-token')
+                guest = root / 'guest/.codex'
+                guest.mkdir(parents=True)
+                if probe_status != 1:
+                    (guest / 'auth.json').write_text('refreshed-guest-token')
+                result = shell('''select_instance worker
+select_base() { image_pool=$base/bases/fixture; }
+dependency_fingerprint() { echo fixture; }
+mkdir -p "$state" "$base/bases/fixture/base-image"
+printf 'fixture\\n' > "$state/image-definition.sha256"
+touch "$state/image-prepared" "$state/provisioned" "$state/checkout-copied"
+CODEX_HOME=$repo/host
+probe_status=$1
+start() { :; }
+configure_guest_codex() { :; }
+ssh_guest() {
+    if [[ $* == 'dev test -s /home/dev/.codex/auth.json' ]]; then
+        return "$probe_status"
+    elif [[ $* == *'cat > /home/dev/.codex/auth.json'* ]]; then
+        local command=${2//\\/home\\/dev/$repo/guest}
+        bash -c "$command"
+    fi
+    return 0
+}
+setup
+''', root, profile(root, codex=True, codex_auth=True), str(probe_status))
+                self.assertEqual((guest / 'auth.json').read_text(),
+                                 'host-token' if probe_status == 1 else 'refreshed-guest-token')
+                ready = root / 'state/instances/worker/ready'
+                if probe_status == 255:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(ready.exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(ready.exists())
+
     def test_guest_session_probe_uses_guest_python_without_host_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
