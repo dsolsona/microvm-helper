@@ -11,6 +11,8 @@ import sys
 import tomllib
 
 FLAGS = ('docker', 'codex', 'tern', 'github_auth', 'codex_auth')
+# Bump for guest OS/kernel/runtime, provisioning or sealing changes, never CLI edits.
+BASE_IMAGE_VERSION = 1
 DEFAULT = '''# Optional guest tools and host login transfer (all default to false).
 packages = []
 docker = false
@@ -131,6 +133,7 @@ def fingerprint(profile):
     settings['github_cli'] = profile['github_auth']
     settings['packages'] = sorted(set(profile['packages']))
     settings['disk_gib'] = disk_capacity(profile)
+    settings['image_version'] = BASE_IMAGE_VERSION
     digest.update(json.dumps(settings, sort_keys=True).encode())
     root = Path(profile['repo'])
     for name in sorted(set(profile['dependencies'])):
@@ -156,8 +159,6 @@ def fingerprint(profile):
             else:
                 digest.update(b'<absent>')
             digest.update(b'\0')
-    for name in ('launcher.sh', 'config.py', 'tern.py', 'tern_guest.py'):
-        digest.update((Path(__file__).parent / name).read_bytes())
     return digest.hexdigest()
 
 

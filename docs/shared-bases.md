@@ -4,7 +4,9 @@ Base definitions are shared by their effective build inputs, independent of repo
 path or Git identity. Packages are normalized as a set. The key covers Docker,
 Codex, Tern, optional GitHub CLI installation, disk capacity, base-hook bytes,
 declared dependency files, extra checkout snapshots used by a base hook, and the
-helper implementation. Worker setup hooks, login transfer, CPU and RAM sizing
+guest image recipe version. CLI help, output and lifecycle edits do not change
+the key. Bump `BASE_IMAGE_VERSION` only for OS/kernel/runtime, provisioning or
+sealing changes. Worker setup hooks, login transfer, CPU and RAM sizing
 do not distinguish reusable dependency disks.
 
 Store definitions under `bases/<fingerprint>/` in the private shared state pool.

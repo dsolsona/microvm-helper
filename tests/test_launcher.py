@@ -93,6 +93,21 @@ launch_agent''', root)
             self.assertEqual(result.stdout, program)
             self.assertFalse(sentinel.exists())
 
+    def test_hook_commands_cannot_consume_the_remaining_script_from_stdin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / '.microvm.d').mkdir()
+            for padding in ('', '#' + 'x' * 140000 + '\n'):
+                with self.subTest(large=bool(padding)):
+                    (root / '.microvm.d/base.sh').write_text(padding + 'cat >/dev/null\nprintf "hook completed\\n"\n')
+                    result = shell(r'''ssh_guest() {
+    local command=${2//\/home\/dev\/workspace\/.worktrees\/codex/$repo}
+    bash -c "$command"
+}
+run_hook base''', root, profile(root, hooks={'base': 'base.sh'}))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, 'hook completed\n')
+
     def test_readonly_lifecycle_needs_no_repo_no_optional_runtime_and_no_state_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

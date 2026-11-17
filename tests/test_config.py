@@ -3,6 +3,7 @@ import os
 import json
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import tomllib
 import unittest
@@ -73,6 +74,32 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(self.config.fingerprint(first), self.config.fingerprint(second))
             second['packages'].append('make')
             self.assertNotEqual(self.config.fingerprint(first), self.config.fingerprint(second))
+
+    def test_launcher_output_edits_do_not_invalidate_prepared_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / 'repo'
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            helper = root / 'helper'
+            shutil.copytree(ROOT / 'microvm_helper', helper)
+            spec = importlib.util.spec_from_file_location('copied_config', helper / 'config.py')
+            copied = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(copied)
+            profile = copied.load(repo)
+            initial = copied.fingerprint(profile)
+            launcher = helper / 'launcher.sh'
+            launcher.write_text(launcher.read_text().replace('Worker:', 'Development worker:'))
+            self.assertEqual(initial, copied.fingerprint(profile))
+
+    def test_guest_image_recipe_revision_invalidates_prepared_dependencies(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            profile = self.config.load(repo)
+            initial = self.config.fingerprint(profile)
+            with patch.object(self.config, 'BASE_IMAGE_VERSION', self.config.BASE_IMAGE_VERSION + 1):
+                self.assertNotEqual(initial, self.config.fingerprint(profile))
 
     def test_default_disk_is_20_gib_and_disk_overrides_select_different_bases(self):
         from unittest.mock import patch

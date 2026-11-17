@@ -296,7 +296,8 @@ The fingerprint includes:
 - The base hook's contents and selected dependency file names, contents and modes.
 - Extra repositories' full non-ignored snapshots and HEAD when a base hook is
   present, since it may use those codebases to prepare dependencies.
-- The helper implementation, which defines the OS/kernel and runtime versions.
+- The guest image recipe version, covering the OS/kernel, runtimes, provisioning
+  and sealing. CLI help, output and lifecycle changes do not invalidate bases.
 
 Worker setup hooks, Codex login transfer, CPU/RAM sizing and the primary repo's
 ordinary source edits do not distinguish dependency bases. Different lockfiles

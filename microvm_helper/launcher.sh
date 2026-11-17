@@ -588,8 +588,8 @@ run_hook() {
     local hook
     hook=$("$python" "$lib/config.py" "$1") || return 1
     [[ -n $hook ]] || return 0
-    # Pass bytes over SSH, never source project scripts on the host.
-    ssh_guest dev 'cd /home/dev/workspace/.worktrees/codex && export MICROVM_WORKSPACE=$PWD MICROVM_REPOS=/home/dev/repos && bash -se' \
+    # Keep script input separate so subprocesses cannot consume later commands.
+    ssh_guest dev 'cd /home/dev/workspace/.worktrees/codex && export MICROVM_WORKSPACE=$PWD MICROVM_REPOS=/home/dev/repos && exec bash -e /dev/fd/3 3<&0 </dev/null' \
         < "$repo/.microvm.d/$hook"
 }
 
