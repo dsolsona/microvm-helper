@@ -6,6 +6,7 @@ Extracted and modified from Almanac; see NOTICE.
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import time
@@ -13,6 +14,7 @@ import time
 RUNTIME = '/usr/local/lib/microvm-tern'
 STATE = '/home/dev/.local/state/microvm-tern'
 PROMPT_USED = Path('/home/dev/.codex/microvm-prompt.used')
+SESSION_NAME = socket.gethostname()
 
 
 def active(data, session=None):
@@ -30,11 +32,11 @@ def active(data, session=None):
 
 
 def launch(data, env):
-    if any(s['name'] == 'codex' for s in data['sessions']):
-        subprocess.run([RUNTIME + '/tern', 'kill', 'session', 'codex'], env=env, check=True, timeout=10)
+    if any(s['name'] == SESSION_NAME for s in data['sessions']):
+        subprocess.run([RUNTIME + '/tern', 'kill', 'session', SESSION_NAME], env=env, check=True, timeout=10)
         data = json.loads(subprocess.check_output([RUNTIME + '/tern', 'ls', '--json'], env=env, timeout=10))
-    kind = 'tab' if any(s['name'] == 'codex' for s in data['sessions']) else 'session'
-    pane = subprocess.check_output([RUNTIME + '/tern', 'new', kind, 'codex', '--cwd',
+    kind = 'tab' if any(s['name'] == SESSION_NAME for s in data['sessions']) else 'session'
+    pane = subprocess.check_output([RUNTIME + '/tern', 'new', kind, SESSION_NAME, '--cwd',
                                    '/home/dev/workspace/.worktrees/codex', '--keep-open', '--',
                                    '/home/dev/.codex/microvm-run'], env=env, timeout=10).decode().strip()
     if not pane.isdecimal():
@@ -53,7 +55,7 @@ def launch(data, env):
 
 def restore(data, env):
     for session in data['sessions']:
-        if session['name'] != 'codex':
+        if session['name'] != SESSION_NAME:
             continue
         blocks = [block for tab in session['tabs'] for block in tab['blocks']]
         restored = [b for b in blocks if b.get('args') == ['-l'] and
@@ -90,13 +92,23 @@ def main():
         raise RuntimeError('cannot inspect Tern session socket')
     output = subprocess.check_output([RUNTIME + '/tern', 'ls', '--json'], env=env, timeout=10)
     data = json.loads(output)
+    active(data)  # Unknown session state must fail before renaming or replacing anything.
+    legacy = next((s for s in data['sessions'] if s['name'] == 'codex'), None)
+    if legacy is not None and SESSION_NAME != 'codex':
+        if any(s['name'] == SESSION_NAME for s in data['sessions']):
+            raise RuntimeError('both legacy and worker-named sessions exist; sessions preserved')
+        subprocess.run([RUNTIME + '/tern', 'rename', 'codex', SESSION_NAME],
+                       env=env, check=True, timeout=10)
+        legacy['name'] = SESSION_NAME
     if sys.argv[1] == 'status':
-        return 0 if active(data, sys.argv[2] if len(sys.argv) > 2 else None) else 1
+        session = sys.argv[2] if len(sys.argv) > 2 else None
+        if session == 'codex':
+            session = SESSION_NAME  # Existing launchers use codex to select the owned session.
+        return 0 if active(data, session) else 1
     if sys.argv[1] == 'restore':
-        active(data)  # Validate the entire reply before considering a replacement.
         restore(data, env)
         return 0
-    if sys.argv[1] != 'launch' or active(data, 'codex'):
+    if sys.argv[1] != 'launch' or active(data, SESSION_NAME):
         raise RuntimeError('Codex session already exists; task preserved')
     launch(data, env)
     return 0

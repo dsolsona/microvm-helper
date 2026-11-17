@@ -338,6 +338,8 @@ prompts. With Tern disabled it runs in guest tmux.
 Closing the terminal preserves its process; stopping the VM ends guest processes.
 With Tern enabled, a failed laptop connection leaves the worker and task intact;
 retry using `microvm codex NAME`.
+The Tern session uses the worker's name. Reconnecting also renames an older
+`codex` session in place, preserving its running task.
 
 Collect only after closing guest tasks. Collection refuses active tmux/Tern or
 unknown session state. It writes a private results directory in the worker's

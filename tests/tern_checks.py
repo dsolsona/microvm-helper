@@ -117,13 +117,13 @@ for address in ('root@192.168.224.14', 'dev@127.0.0.1', 'dev@8.8.8.8',
     else:
         raise AssertionError(f'unsafe worker address accepted: {address}')
 
-def listing(live=True, exited=None, name='codex'):
+def listing(live=True, exited=None, name='worker-one'):
     return {'sessions': [{'name': name, 'tabs': [{'blocks': [{'live': live, 'exited': exited}]}]}]}
 
-assert guest.active(listing(), 'codex')
+assert guest.active(listing(), 'worker-one')
 assert guest.active(listing(name='other'))
-assert not guest.active(listing(name='other'), 'codex')
-assert not guest.active(listing(False, 0), 'codex')
+assert not guest.active(listing(name='other'), 'worker-one')
+assert not guest.active(listing(False, 0), 'worker-one')
 for malformed in ({}, {'sessions': None}, {'sessions': [{'name': 'codex'}]}):
     try:
         guest.active(malformed, 'codex')
@@ -150,25 +150,32 @@ else:
  with open(folder / 'native-calls', 'a') as log:
   log.write(json.dumps(args) + '\\n')
  if args[:2] == ['kill', 'session']:
-  (folder / 'sessions.json').write_text(json.dumps({'sessions': [{'name': 'codex', 'tabs': []}]}))
+  (folder / 'sessions.json').write_text(json.dumps({'sessions': [{'name': args[2], 'tabs': []}]}))
+ elif args[:1] == ['rename']:
+  data = json.loads((folder / 'sessions.json').read_text())
+  for session in data['sessions']:
+   if session['name'] == args[1]:
+    session['name'] = args[2]
+  (folder / 'sessions.json').write_text(json.dumps(data))
  elif args[:2] == ['new', 'session']:
-  if any(s['name'] == 'codex' for s in json.loads((folder / 'sessions.json').read_text())['sessions']):
-   sys.exit('a session is already called codex')
- elif args[:2] == ['new', 'tab']:
+  if any(s['name'] == args[2] for s in json.loads((folder / 'sessions.json').read_text())['sessions']):
+   sys.exit('session name is already used')
+ if args[:2] in (['new', 'session'], ['new', 'tab']):
   child = None if os.environ.get('TERN_TEST_START_FAIL') else {'pid': 123, 'name': 'codex'}
   (folder / 'process.json').write_text(json.dumps({'child': child}))
   print('3')
 ''')
     native.chmod(0o700)
     guest.RUNTIME = guest.STATE = str(folder)
+    guest.SESSION_NAME = 'worker-one'
     guest.PROMPT_USED = folder / 'prompt.used'
     previous = sys.argv
     try:
         sys.argv = ['session.py', 'launch']
         assert guest.main() == 0
         calls = [json.loads(line) for line in (folder / 'native-calls').read_text().splitlines()]
-        assert calls[0] == ['kill', 'session', 'codex']
-        assert calls[1] == ['new', 'tab', 'codex', '--cwd', '/home/dev/workspace/.worktrees/codex',
+        assert calls[0] == ['kill', 'session', 'worker-one']
+        assert calls[1] == ['new', 'tab', 'worker-one', '--cwd', '/home/dev/workspace/.worktrees/codex',
                             '--keep-open', '--', '/home/dev/.codex/microvm-run']
         before = (folder / 'native-calls').read_text()
         for state in (listing(), {}):
@@ -222,8 +229,8 @@ else:
         (folder / 'process.json').write_text(json.dumps({'child': shell, 'foreground': shell}))
         assert guest.main() == 0
         calls = [json.loads(line) for line in (folder / 'native-calls').read_text().splitlines()]
-        assert calls[-2] == ['kill', 'session', 'codex'], 'restored login shell was mistaken for Codex'
-        assert calls[-1][0:3] == ['new', 'tab', 'codex']
+        assert calls[-2] == ['kill', 'session', 'worker-one'], 'restored login shell was mistaken for Codex'
+        assert calls[-1][0:3] == ['new', 'tab', 'worker-one']
         assert guest.PROMPT_USED.exists(), 'restoring a shell could replay the initial task'
         (folder / 'sessions.json').write_text(json.dumps(listing(False, 0)))
         sys.argv = ['session.py', 'launch']
@@ -236,6 +243,34 @@ else:
             raise AssertionError('a dead Codex pane was reported as started')
         finally:
             del os.environ['TERN_TEST_START_FAIL']
+        # A fresh daemon must create a session using the VM name.
+        (folder / 'sessions.json').write_text(json.dumps({'sessions': []}))
+        assert guest.main() == 0
+        calls = [json.loads(line) for line in (folder / 'native-calls').read_text().splitlines()]
+        assert calls[-1][:3] == ['new', 'session', 'worker-one']
+        # Reconnecting renames the old session without replacing its live process.
+        legacy = listing(name='codex')
+        (folder / 'sessions.json').write_text(json.dumps(legacy))
+        before = len(calls)
+        sys.argv = ['session.py', 'status', 'codex']
+        assert guest.main() == 0
+        calls = [json.loads(line) for line in (folder / 'native-calls').read_text().splitlines()]
+        assert calls[before:] == [['rename', 'codex', 'worker-one']]
+        legacy['sessions'][0]['name'] = 'worker-one'
+        assert json.loads((folder / 'sessions.json').read_text()) == legacy
+        assert guest.main() == 0
+        assert len((folder / 'native-calls').read_text().splitlines()) == len(calls), 'reconnection repeated the rename'
+        # An ambiguous name must preserve both sessions rather than replace one.
+        collision = {'sessions': listing()['sessions'] + listing(name='codex')['sessions']}
+        (folder / 'sessions.json').write_text(json.dumps(collision))
+        try:
+            guest.main()
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('conflicting worker sessions were silently adopted')
+        assert json.loads((folder / 'sessions.json').read_text()) == collision
+        assert len((folder / 'native-calls').read_text().splitlines()) == len(calls)
     finally:
         sys.argv = previous
 
