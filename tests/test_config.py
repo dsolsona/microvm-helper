@@ -168,6 +168,9 @@ class ConfigurationTests(unittest.TestCase):
             subprocess.run(['git', 'init', '-q', str(repo)], check=True)
             (repo / '.microvm.d').mkdir()
             (repo / '.microvm.d/config.toml').write_text('codex = true\n')
+            state = repo / 'state'
+            key = self.config.fingerprint(self.config.load(repo))
+            (state / 'bases' / key / 'base-image').mkdir(parents=True)
             tools = repo / 'tools'
             tools.mkdir()
             (tools / 'uname').write_text('#!/bin/sh\necho Unsupported\n')
@@ -175,10 +178,12 @@ class ConfigurationTests(unittest.TestCase):
             for prompt in ('--repo', '--help', '-h'):
                 with self.subTest(prompt=prompt):
                     result = subprocess.run([str(ROOT / 'microvm'), 'run', 'worker', '--prompt', prompt],
-                                            cwd=repo, env=dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH']),
+                                            cwd=repo, env=dict(os.environ, MICROVM_STATE_DIR=str(state),
+                                                               PATH=str(tools) + os.pathsep + os.environ['PATH']),
                                             capture_output=True, text=True)
                     self.assertNotIn('--repo needs', result.stderr)
-                    self.assertIn('✗ x86_64 Linux', result.stdout)
+                    self.assertIn('✗ x86_64 Linux', result.stderr)
+                    self.assertNotIn('Host prerequisites', result.stdout)
 
     def test_existing_worker_run_outside_git_uses_saved_profile(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -187,6 +192,7 @@ class ConfigurationTests(unittest.TestCase):
             worker.mkdir(parents=True)
             from test_launcher import profile
             (worker / 'profile.json').write_text(json.dumps(profile(root)))
+            (worker / 'ready').touch()
             tools = root / 'tools'
             tools.mkdir()
             (tools / 'uname').write_text('#!/bin/sh\necho Unsupported\n')
@@ -197,7 +203,9 @@ class ConfigurationTests(unittest.TestCase):
                                     capture_output=True, text=True)
             # It should reach host preflight, rather than requiring the old checkout.
             self.assertNotIn('rev-parse', result.stderr)
-            self.assertIn('firecracker:', result.stderr)
+            self.assertIn('microvm:', result.stderr)
+            self.assertIn('✗ x86_64 Linux', result.stderr)
+            self.assertNotIn('No matching dependency base', result.stderr)
 
 
 if __name__ == '__main__':

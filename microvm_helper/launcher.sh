@@ -21,7 +21,7 @@ jail=
 guest= gateway= subnet= tap= chain= guest_mac=
 prompt=
 
-fail() { printf 'firecracker: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'microvm: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     "$python" "$lib/help.py"
@@ -72,7 +72,6 @@ reserve_random_instance() {
         # Atomic mkdir reserves the name across concurrent launchers.
         if mkdir -m 700 -- "$base/instances/$candidate" 2>/dev/null; then
             select_instance "$candidate"
-            printf 'VM: %s\n' "$name"
             return
         fi
         [[ -e $base/instances/$candidate || -L $base/instances/$candidate ]] \
@@ -162,8 +161,8 @@ prerequisite() {
     if detail=$("$@" 2>&1); then
         printf '  ✓ %s\n' "$label"
     else
-        printf '  ✗ %s\n' "$label"
-        [[ -z $detail ]] || printf '    %s\n' "$detail"
+        printf '  ✗ %s\n' "$label" >&2
+        [[ -z $detail ]] || printf '    %s\n' "$detail" >&2
         prerequisite_failures=$((prerequisite_failures + 1))
     fi
 }
@@ -207,7 +206,7 @@ check() {
         printf '  – KVM API probe waits for an accessible device and Python\n'
     fi
     printf '\nReflink-capable state storage is required; checked when cloning a disk.\n'
-    (( prerequisite_failures == 0 )) || fail "$prerequisite_failures host prerequisites failed; see README.md"
+    (( prerequisite_failures == 0 )) || fail "$prerequisite_failures host prerequisites failed; run microvm check for details"
     printf 'Host prerequisites passed. Network/image preparation will require sudo.\n'
 }
 
@@ -1172,20 +1171,35 @@ main() {
         select_base
     fi
     if [[ $action == base && $rebuild == 0 && $name_given == 0 ]] && reuse_base; then return; fi
-    if [[ $action != stop && $action != delete ]]; then check; fi
     if [[ ( $action == setup || $action == run ) && ! -e $image_pool/base-image ]] \
         && { (( auto_name )) || [[ ! -f $state/ready ]]; }; then
-        fail 'prepare shared dependencies first: microvm base --repo PATH'
+        local base_command
+        printf -v base_command 'microvm base --repo %q' "$repo"
+        if (( auto_name == 0 )) && [[ -d $state ]]; then
+            printf 'Worker %s was left unchanged. Inspect: microvm status %s\n' "$name" "$name" >&2
+        fi
+        fail "No matching dependency base. No VM was created or started by this command.
+Run: $base_command"
     fi
+    if [[ $action != stop && $action != delete ]]; then check >/dev/null; fi
     if (( tern )) && [[ $action == run || $action == codex ]]; then check_local_tern; fi
     if (( tern )) && [[ $action == base ]]; then check_tern_runtime; fi
     if [[ $action == codex ]]; then (( codex )) || fail 'worker has Codex disabled; use ssh NAME'; fi
     umask 077
     if (( auto_name )); then reserve_random_instance; fi
+    if [[ $action == run || $action == setup || $action == base ]]; then
+        printf 'Worker: %s\n' "$name"
+    fi
     mkdir -p "$state"
     chmod 700 "$state"
     exec 9> "$state/lock"
     flock -n 9 || fail 'another launcher command is running'
+    if [[ $action != delete ]]; then
+        trap 'worker_exit_status=$?
+if (( worker_exit_status != 0 )); then
+    printf "Worker %s: command failed; state preserved.\nInspect: microvm status %s\n" "$name" "$name" >&2
+fi' EXIT
+    fi
     if [[ $action == setup || $action == run || $action == base ]]; then
         if [[ ! -f $state/profile.json ]]; then printf '%s\n' "$MICROVM_PROFILE" > "$state/profile.json"; fi
         reserve_network
@@ -1199,6 +1213,9 @@ main() {
         run)
             setup
             start
+            printf '\nWorker %s is running.\nShell: microvm ssh %s\n' "$name" "$name"
+            if (( codex )); then printf 'Codex: microvm codex %s\n' "$name"; fi
+            printf 'Stop: microvm stop %s\n\n' "$name"
             if (( codex )); then
                 if (( tern )); then check_legacy_agent; prepare_tern; fi
                 launch_agent

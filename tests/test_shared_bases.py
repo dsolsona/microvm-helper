@@ -53,5 +53,6 @@ class SharedBaseTests(unittest.TestCase):
                                     text=True, capture_output=True, timeout=10)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn('Reusing prepared base', result.stdout)
-            self.assertIn('Linux', result.stdout)
+            self.assertIn('Linux', result.stderr)
+            self.assertNotIn('Host prerequisites', result.stdout)
             self.assertFalse((root / 'state/instances').exists())

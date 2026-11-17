@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -117,20 +118,29 @@ done''', root)
             self.assertEqual(result.stdout.splitlines(), ['one 192.168.224.6 mvfc1', 'two 192.168.224.10 mvfc2'])
 
     def test_plain_run_uses_shell_without_codex_tern_or_login_transfer(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'state/bases/fixture/base-image').mkdir(parents=True)
-            result = shell('''dependency_fingerprint() { echo fixture; }
-check() { :; }
+        for args in (('plain',), ()):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'state/bases/fixture/base-image').mkdir(parents=True)
+                result = shell('''dependency_fingerprint() { echo fixture; }
+check() { echo 'Host prerequisites passed'; }
 setup() { echo setup; }
 start() { echo start; }
 check_local_tern() { echo unexpected-tern; exit 99; }
 launch_agent() { echo unexpected-agent; exit 99; }
 ssh_guest() { printf '%s\n' "$*"; }
-main run plain''', root)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.splitlines()[:2], ['setup', 'start'])
-            self.assertIn('/home/dev/workspace/.worktrees/codex', result.stdout)
+main run "$@"''', root, None, *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                worker, = (root / 'state/instances').iterdir()
+                name = worker.name
+                self.assertIn(f'Worker: {name}', result.stdout)
+                self.assertIn(f'Worker {name} is running.', result.stdout)
+                self.assertIn(f'microvm ssh {name}', result.stdout)
+                self.assertIn(f'microvm stop {name}', result.stdout)
+                self.assertLess(result.stdout.index(f'Worker: {name}'), result.stdout.index('setup'))
+                self.assertLess(result.stdout.index('is running.'), result.stdout.index('-t dev'))
+                self.assertNotIn('Host prerequisites', result.stdout)
+                self.assertIn('/home/dev/workspace/.worktrees/codex', result.stdout)
 
     def test_codex_run_without_prompt_opens_interactively_on_both_backends(self):
         for tern in (False, True):
@@ -155,7 +165,9 @@ attach_tmux() { echo tmux; }
 connect_tern() { echo tern; }
 main run interactive''', root, profile(root, codex=True, tern=tern))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout.strip(), 'tern' if tern else 'tmux')
+                self.assertIn('Worker interactive is running.', result.stdout)
+                self.assertIn('microvm codex interactive', result.stdout)
+                self.assertEqual(result.stdout.splitlines()[-1], 'tern' if tern else 'tmux')
 
     def test_explicit_empty_prompts_and_prompts_without_codex_are_still_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -171,12 +183,50 @@ main run interactive''', root, profile(root, codex=True, tern=tern))
                     self.assertFalse((root / 'state').exists())
 
     def test_missing_base_fails_without_reserving_name_or_network(self):
+        with tempfile.TemporaryDirectory(prefix='microvm missing base ') as directory:
+            root = Path(directory)
+            for args in (('run',), ('run', 'worker'), ('setup', 'worker')):
+                with self.subTest(args=args):
+                    result = shell('check() { echo unexpected-check >&2; exit 99; }; main "$@"',
+                                   root, None, *args)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, '')
+                    self.assertIn('No VM was created or started', result.stderr)
+                    self.assertIn('microvm base', result.stderr)
+                    command = result.stderr.split('Run: ', 1)[1].strip()
+                    self.assertEqual(shlex.split(command), ['microvm', 'base', '--repo', str(root)])
+                    self.assertNotIn('PATH', result.stderr)
+                    self.assertNotIn('unexpected-check', result.stderr)
+                    self.assertFalse((root / 'state').exists())
+
+    def test_missing_base_preserves_existing_partial_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            result = shell('check() { :; }; main setup worker', root)
+            worker = root / 'state/instances/partial'
+            worker.mkdir(parents=True)
+            disk = worker / 'disk'
+            disk.write_text('existing partial disk')
+            result = shell('check() { exit 99; }; main run partial', root)
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn('base', result.stderr)
-            self.assertFalse((root / 'state').exists())
+            self.assertIn('Worker partial was left unchanged', result.stderr)
+            self.assertIn('microvm status partial', result.stderr)
+            self.assertEqual(disk.read_text(), 'existing partial disk')
+            self.assertEqual(list(worker.iterdir()), [disk])
+
+    def test_failed_setup_reports_worker_name_without_claiming_it_is_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'state/bases/fixture/base-image').mkdir(parents=True)
+            result = shell('''dependency_fingerprint() { echo fixture; }
+check() { :; }
+setup() { echo 'guest setup failed' >&2; return 42; }
+main run broken''', root)
+            self.assertEqual(result.returncode, 42, result.stderr)
+            self.assertIn('Worker: broken', result.stdout)
+            self.assertIn('guest setup failed', result.stderr)
+            self.assertIn('microvm status broken', result.stderr)
+            self.assertNotIn('is running.', result.stdout)
+            self.assertTrue((root / 'state/instances/broken/profile.json').exists())
 
     def test_named_delete_is_required_and_unsafe_names_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:

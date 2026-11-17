@@ -143,6 +143,11 @@ commands rather than replacing them silently.
 `base`, `setup` and `run` print a random name when omitted, such as `fuzzy-tiger`.
 Use explicit names when convenient: `microvm run worker-one`. Other worker actions
 require a name. `microvm setup NAME` prepares without opening a terminal.
+`run` prints the worker name before preparation, confirms when it is running and
+shows shell/Codex reconnection and stop commands before attaching. If its matching
+base is missing, it exits before creating or starting a VM and prints the exact
+base command to run. A later preparation failure preserves the worker and shows
+how to inspect its status.
 
 ## Per-repo configuration
 
@@ -379,6 +384,7 @@ Linked worktrees also share matching bases and copy the invoking checkout's actu
 KVM access, TUN, cgroup v2 and IPv4 forwarding. A check mark means a requirement
 passed; a cross identifies a failure. It reports all failures before returning a
 nonzero status. It creates no persistent VM state and does not prompt for sudo.
+Other commands keep prerequisite checks quiet on success and show only failures.
 Reflink support is verified during disk cloning, not assumed from the checklist.
 
 State defaults to `${XDG_STATE_HOME:-~/.local/state}/microvm`, outside every source

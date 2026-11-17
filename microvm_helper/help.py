@@ -45,9 +45,13 @@ COMMANDS = {
     'run': (
         'Prepare or reuse a worker and open its shell or Codex.',
         '[NAME] [--repo PATH] [--prompt TEXT|-]',
-        '''Run microvm base first to prepare dependencies. A new worker gets an
+        '''Run microvm base first to prepare dependencies. If the matching base is
+        missing, this command exits without creating or starting a VM and prints
+        the base command to run. A new worker gets an
         independent disk and a snapshot of this checkout, including dirty files.
         Generates a worker name if NAME is omitted; prints it for later commands.
+        Prints the name before preparation and the running state before attaching,
+        with commands to reconnect and stop the worker.
 
         By default, opens a guest shell. With codex = true, opens interactive Codex
         in tmux, or native Tern when tern = true. --prompt optionally supplies an
