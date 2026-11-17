@@ -162,7 +162,7 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse((repo / '.local').exists())
 
-    def test_prompt_option_text_does_not_become_a_repo_option(self):
+    def test_prompt_option_text_does_not_become_an_option_or_help_request(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             subprocess.run(['git', 'init', '-q', str(repo)], check=True)
@@ -172,11 +172,13 @@ class ConfigurationTests(unittest.TestCase):
             tools.mkdir()
             (tools / 'uname').write_text('#!/bin/sh\necho Unsupported\n')
             (tools / 'uname').chmod(0o700)
-            result = subprocess.run([str(ROOT / 'microvm'), 'run', 'worker', '--prompt', '--repo'],
-                                    cwd=repo, env=dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH']),
-                                    capture_output=True, text=True)
-            self.assertNotIn('--repo needs', result.stderr)
-            self.assertIn('✗ x86_64 Linux', result.stdout)
+            for prompt in ('--repo', '--help', '-h'):
+                with self.subTest(prompt=prompt):
+                    result = subprocess.run([str(ROOT / 'microvm'), 'run', 'worker', '--prompt', prompt],
+                                            cwd=repo, env=dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH']),
+                                            capture_output=True, text=True)
+                    self.assertNotIn('--repo needs', result.stderr)
+                    self.assertIn('✗ x86_64 Linux', result.stdout)
 
     def test_existing_worker_run_outside_git_uses_saved_profile(self):
         with tempfile.TemporaryDirectory() as directory:

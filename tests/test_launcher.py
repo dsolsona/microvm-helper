@@ -132,6 +132,44 @@ main run plain''', root)
             self.assertEqual(result.stdout.splitlines()[:2], ['setup', 'start'])
             self.assertIn('/home/dev/workspace/.worktrees/codex', result.stdout)
 
+    def test_codex_run_without_prompt_opens_interactively_on_both_backends(self):
+        for tern in (False, True):
+            with self.subTest(tern=tern), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / 'state/bases/fixture/base-image').mkdir(parents=True)
+                result = shell('''dependency_fingerprint() { echo fixture; }
+check() { :; }
+setup() { :; }
+start() { :; }
+check_local_tern() { :; }
+check_legacy_agent() { :; }
+prepare_tern() { :; }
+ssh_guest() {
+    if [[ $2 == 'if test '* ]]; then return 1; fi
+    if [[ $* == 'dev bash -s' ]]; then cat >/dev/null
+    elif [[ $2 != *'touch /home/dev/.codex/microvm-prompt.used'* ]]; then
+        echo 'unexpected prompt write' >&2; return 99
+    fi
+}
+attach_tmux() { echo tmux; }
+connect_tern() { echo tern; }
+main run interactive''', root, profile(root, codex=True, tern=tern))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), 'tern' if tern else 'tmux')
+
+    def test_explicit_empty_prompts_and_prompts_without_codex_are_still_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for value, codex, message in (('', True, 'prompt must not be empty'),
+                                          ('  ', True, 'prompt must not be empty'),
+                                          ('task', False, '--prompt requires codex = true')):
+                with self.subTest(value=value, codex=codex):
+                    result = shell('main run worker --prompt "$1"', root,
+                                   profile(root, codex=codex), value)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(message, result.stderr)
+                    self.assertFalse((root / 'state').exists())
+
     def test_missing_base_fails_without_reserving_name_or_network(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

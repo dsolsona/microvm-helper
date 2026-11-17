@@ -24,35 +24,7 @@ prompt=
 fail() { printf 'firecracker: %s\n' "$*" >&2; exit 1; }
 
 usage() {
-    cat <<'EOF'
-Usage: microvm ACTION [NAME] [--prompt TEXT|-] [--repo PATH] [--rebuild]
-
-  init    Write a commented .microvm.d/config.toml without replacing existing files.
-  config  Validate and print the current repository's resolved configuration.
-  setup   Clone this repository's prepared base and copy code/optional logins.
-  base    Reuse matching dependencies, or build a shared base; --rebuild refreshes it.
-  check   Check host prerequisites without changing anything.
-  start   Boot the existing guest and wait for SSH.
-  ssh     Open a dev shell in the task worktree (starts the guest if necessary).
-  codex   Reconnect to Codex using the worker's saved Tern/tmux configuration.
-  run     Prepare/boot a worker and open SSH, or Codex if enabled in its profile.
-  collect Retrieve commits, tracked edits and new files without applying them.
-  list    List every prepared or partially prepared guest, running or stopped.
-  stop    Shut down the guest and remove its network rules; preserve its disk.
-  delete  Stop and permanently remove one explicitly named guest and its credentials.
-  status  Report whether this guest is running.
-
-Unnamed setup/run/base generate a name like fuzzy-tiger. Other worker actions need NAME.
-Codex run requires --prompt - (stdin) or --prompt "task"; reconnection never replays it.
---repo PATH selects a Git checkout instead of the current working directory.
-New guests default to 2 CPUs, 4096 MiB RAM, 20 GiB sparse disk.
-VM_CPUS, VM_MEMORY_MIB and VM_DISK_GIB override these defaults before setup.
-Clones inherit the base disk size; changed build inputs select a different base.
-State: $XDG_STATE_HOME/microvm (default ~/.local/state/microvm).
-MICROVM_STATE_DIR overrides the shared pool; use one pool for concurrent workers.
-Repositories with matching environment definitions share a prepared base. See README.md.
-Run as your normal user; privileged steps use sudo.
-EOF
+    "$python" "$lib/help.py"
 }
 
 number() {
@@ -1187,7 +1159,6 @@ main() {
         eval "$settings"
     fi
     if [[ $action == run ]]; then
-        (( codex == 0 || prompt_given == 1 )) || fail 'Codex run requires --prompt TEXT or --prompt -'
         (( codex == 1 || prompt_given == 0 )) || fail '--prompt requires codex = true'
     fi
     VM_CPUS=${VM_CPUS:-$default_cpus}

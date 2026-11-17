@@ -32,7 +32,7 @@ class UVInstallationTests(unittest.TestCase):
             run('uv', 'build', '--offline', '--out-dir', str(root / 'dist'), str(source))
             wheel, = (root / 'dist').glob('*.whl')
             with zipfile.ZipFile(wheel) as archive:
-                for asset in ('cli.py', 'config.py', 'launcher.sh', 'tern.py', 'tern_guest.py'):
+                for asset in ('cli.py', 'config.py', 'help.py', 'launcher.sh', 'tern.py', 'tern_guest.py'):
                     self.assertIn('microvm_helper/' + asset, archive.namelist())
                 metadata = archive.read('microvm_helper-0.1.0.dist-info/METADATA').decode()
                 self.assertNotIn('Requires-Dist:', metadata)
@@ -48,6 +48,8 @@ class UVInstallationTests(unittest.TestCase):
             (poison / 'tern').chmod(0o700)
             env['PATH'] = str(poison) + os.pathsep + env['PATH']
             self.assertIn('Usage:', run(command, '--help', cwd=root))
+            self.assertIn('Usage: microvm run', run(command, 'run', '--help', cwd=root))
+            self.assertIn('Usage: microvm base', run(command, 'help', 'base', cwd=root))
             self.assertIn('NAME', run(command, 'list', cwd=root))
             self.assertIn('stopped', run(command, 'status', 'absent', cwd=root))
             self.assertFalse((root / 'state').exists())

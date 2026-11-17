@@ -9,28 +9,38 @@ import sys
 
 ROOT = Path(__file__).resolve().parent
 from . import config
+from .help import COMMANDS, show_help
 
 
 def _main():
     args = sys.argv[1:] or ['--help']
     if args[0] in ('--help', '-h', 'help'):
-        os.execvpe('bash', ['bash', str(ROOT / 'launcher.sh'), '--help'],
-                   dict(os.environ, MICROVM_PYTHON=sys.executable))
+        if len(args) > 2 or (args[0] != 'help' and len(args) > 1):
+            raise ValueError('use microvm --help or microvm help COMMAND')
+        command = args[1] if len(args) == 2 else None
+        show_help('help' if command in ('--help', '-h') else command)
+        return
+    if args[0] not in COMMANDS:
+        raise ValueError(f'unknown command: {args[0]}; see microvm --help')
     source = Path.cwd()
     index = 1
     name = None
-    if index < len(args) and not args[index].startswith('--'):
+    if index < len(args) and not args[index].startswith('-'):
         name = args[index]
         index += 1
     seen = set()
     while index < len(args):
         option = args[index]
+        if option in ('--help', '-h'):
+            show_help(args[0])
+            return
         if option == '--rebuild' and args[0] == 'base' and option not in seen:
             seen.add(option)
             index += 1
             continue
         if option not in ('--repo', '--prompt') or option in seen or index + 1 >= len(args):
-            raise ValueError(f'unknown, duplicate or incomplete option: {option}')
+            raise ValueError(f'unknown, duplicate or incomplete option: {option}; '
+                             f'see microvm {args[0]} --help')
         seen.add(option)
         if option == '--repo':
             source = Path(args[index + 1])

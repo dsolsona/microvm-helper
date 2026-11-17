@@ -83,6 +83,16 @@ microvm base                # reuse matching environment, or build it once
 microvm run                 # clone a worker, boot it, open its guest shell
 ```
 
+Use `microvm --help` for the workflow and command list. Every command supports
+`-h` and `--help`, and `microvm help COMMAND` shows the same command-specific
+usage, options and examples. Help works outside a repository and does not read
+profiles, create VM state or request sudo:
+
+```sh
+microvm run --help
+microvm help base
+```
+
 You can also point uv at the checkout from anywhere:
 
 ```sh
@@ -309,13 +319,15 @@ microvm collect worker-one   # retrieve all repositories; apply nothing locally
 microvm delete worker-one    # permanently delete this worker; explicit name required
 
 # When codex = true:
+microvm run api              # open interactive Codex without an initial task
 microvm run api --prompt 'Investigate this failure'
 cat task.txt | microvm run ui --prompt -
 microvm codex api            # reconnect without replaying the initial task
 ```
 
-With Codex enabled, `run` requires a nonempty prompt; `--prompt -` reads stdin and
-supports terminal editing. Codex runs with full guest access and no approval
+With Codex enabled, `run` opens interactive Codex. An optional `--prompt` supplies
+an initial task and must be nonempty; `--prompt -` reads stdin and supports
+terminal editing. Codex runs with full guest access and no approval
 prompts. With Tern disabled it runs in guest tmux.
 Closing the terminal preserves its process; stopping the VM ends guest processes.
 With Tern enabled, a failed laptop connection leaves the worker and task intact;
