@@ -908,6 +908,8 @@ printf "Retained Docker cache volumes:\n"; docker volume ls'
     cp -- "$jail/vmlinux" "$image/vmlinux"
     cp -- "$state/bin/firecracker" "$state/bin/jailer" "$image/"
     printf '%s\n' "$fingerprint" > "$image/dependencies.sha256"
+    "$python" "$lib/bases.py" record "$image" "$fingerprint" "$name"
+    chmod 400 "$image/manifest.json"
     chmod 400 "$image/rootfs.ext4" "$image/vmlinux" "$image/dependencies.sha256"
     chmod 500 "$image/firecracker" "$image/jailer"
     # Publishing one pointer keeps concurrent clones on a complete immutable generation.

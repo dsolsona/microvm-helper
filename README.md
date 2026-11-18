@@ -313,6 +313,22 @@ inside their allowed directories; hooks must be included by Git's snapshot rules
 seed. A miss builds a new definition. Each worker still gets its own writable
 disk, machine identity, source snapshot and optional credentials.
 
+Inspect cached bases without starting a VM:
+
+```sh
+microvm bases                         # all shared generations; no repo needed
+microvm base info                     # current generation for this checkout, as JSON
+microvm base info --repo /path/to/repo
+```
+
+New generations include a `manifest.json` recording their definition, UTC build
+time, originating seed, requested packages, enabled tools and disk capacity.
+Inspection also reports the generation path and allocated bytes. The list marks
+generations as current, retained or incomplete; older bases remain usable and
+show unknown build metadata. Allocated bytes include shared reflink blocks, so
+they are not a measure of reclaimable space. These commands do not delete images.
+`info` is reserved by `microvm base` for inspection rather than seed selection.
+
 ## Lifecycle, Codex and results
 
 ```sh

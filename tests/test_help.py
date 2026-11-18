@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-COMMANDS = ('init', 'config', 'check', 'base', 'setup', 'run', 'list',
+COMMANDS = ('init', 'config', 'check', 'base', 'bases', 'setup', 'run', 'list',
             'status', 'start', 'ssh', 'codex', 'stop', 'collect', 'delete', 'help')
 
 

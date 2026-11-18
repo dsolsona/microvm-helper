@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
-from . import config
+from . import bases, config
 from .help import COMMANDS, show_help
 
 
@@ -47,6 +47,16 @@ def _main():
         index += 2
     if name is not None and not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', name):
         raise ValueError('NAME must be 1..32 lowercase letters, digits or hyphens')
+    if args[0] == 'bases':
+        if name or seen:
+            raise ValueError('use microvm bases without names or options')
+        bases.list_bases(config.state_directory())
+        return
+    if args[0] == 'base' and name == 'info':
+        if seen - {'--repo'}:
+            raise ValueError('use microvm base info [--repo PATH]')
+        bases.info(config.state_directory(), config.fingerprint(config.load(source)))
+        return
     if args[0] == 'init':
         repo = config.checkout(source)
         directory = repo / '.microvm.d'

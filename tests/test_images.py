@@ -1,5 +1,6 @@
 from pathlib import Path
 import importlib.util
+import json
 import os
 import tempfile
 import unittest
@@ -167,6 +168,9 @@ prepare_base
             self.assertEqual(result.returncode, 0, result.stderr)
             published = root / 'state/bases/fixture/base-image'
             generation = published.resolve()
+            manifest = json.loads((generation / 'manifest.json').read_text())
+            self.assertEqual(manifest['definition'], 'fixture')
+            self.assertEqual(manifest['seed'], 'seed')
             result = shell('SEAL_FAIL=1\n' + program, root)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(published.resolve(), generation)

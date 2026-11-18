@@ -26,13 +26,24 @@ COMMANDS = {
         'microvm check'),
     'base': (
         'Reuse or build the shared dependency base for this repository.',
-        '[NAME] [--repo PATH] [--rebuild]',
+        '[NAME|info] [--repo PATH] [--rebuild]',
         '''A matching cached base is reused without booting a seed. On a cache miss,
         creates a seed, installs dependencies, runs hooks.base and seals its disk.
         NAME explicitly selects a prepared seed to seal; otherwise generates a name.
         The seed is stopped and preserved. Existing workers keep their own disks.
+        Use base info [--repo PATH] to print the current generation and build
+        manifest as JSON without starting a VM. info is reserved for inspection
+        and cannot be combined with --rebuild.
         Next: microvm run worker-one''',
-        'microvm base\nmicrovm base --rebuild\nmicrovm base prepared-seed'),
+        'microvm base\nmicrovm base info\nmicrovm base --rebuild\nmicrovm base prepared-seed'),
+    'bases': (
+        'List shared base generations across repositories.',
+        '',
+        '''Shows definition, generation, current/retained/incomplete status, build
+        time, seed and allocated bytes. No repository, sudo or VM is needed.
+        Older bases have unknown build metadata. Allocated bytes include shared
+        reflink blocks and do not estimate space reclaimable by deletion.''',
+        'microvm bases\nmicrovm base info --repo /path/to/project'),
     'setup': (
         'Prepare a worker without opening an interactive terminal.',
         '[NAME] [--repo PATH]',
