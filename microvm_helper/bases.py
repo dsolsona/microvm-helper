@@ -45,14 +45,23 @@ def list_bases(state):
     if not images:
         print('No bases found.')
         return
-    print('DEFINITION\tGENERATION\tSTATUS\tCREATED\tSEED\tALLOCATED_BYTES')
+    rows = [('DEFINITION', 'GENERATION', 'STATUS', 'CREATED (UTC)', 'SEED', 'ALLOCATED')]
     for image in images:
         if not image.is_dir():
             continue
         pool = image.parent.parent
         data = describe(image, pool.name, (pool / 'base-image').resolve() == image.resolve())
-        print('\t'.join(str(data[key] if data[key] is not None else 'unknown') for key in
-                        ('definition', 'generation', 'status', 'created_at', 'seed', 'allocated_bytes')))
+        size = data['allocated_bytes']
+        for unit in ('B', 'KiB', 'MiB', 'GiB', 'TiB'):
+            if size < 1024 or unit == 'TiB':
+                break
+            size /= 1024
+        rows.append((data['definition'][:12], data['generation'], data['status'],
+                     data['created_at'][:19].replace('T', ' ') if data['created_at'] else 'unknown',
+                     data['seed'] or 'unknown', f'{size:.1f} {unit}'))
+    widths = [max(len(value) for value in column) for column in zip(*rows)]
+    for row in rows:
+        print('  '.join(value.ljust(width) for value, width in zip(row, widths)).rstrip())
 
 
 def info(state, definition):

@@ -325,7 +325,9 @@ New generations include a `manifest.json` recording their definition, UTC build
 time, originating seed, requested packages, enabled tools and disk capacity.
 Inspection also reports the generation path and allocated bytes. The list marks
 generations as current, retained or incomplete; older bases remain usable and
-show unknown build metadata. Allocated bytes include shared reflink blocks, so
+show unknown build metadata. The list uses 12-character definition prefixes,
+UTC timestamps and readable disk sizes; `base info` retains the full definition
+and exact byte counts. Allocated bytes include shared reflink blocks, so
 they are not a measure of reclaimable space. These commands do not delete images.
 `info` is reserved by `microvm base` for inspection rather than seed selection.
 
@@ -333,6 +335,7 @@ they are not a measure of reclaimable space. These commands do not delete images
 
 ```sh
 microvm list
+microvm list --long          # full paths, disk, base, stage and UTC timestamps
 microvm status worker-one
 microvm ssh worker-one
 microvm stop worker-one      # clean shutdown; preserve disk and credentials
@@ -346,6 +349,14 @@ microvm run api --prompt 'Investigate this failure'
 cat task.txt | microvm run ui --prompt -
 microvm codex api            # reconnect without replaying the initial task
 ```
+
+`list` reads saved host state and shows the repository, configured CPU/RAM and
+terminal type without contacting guests. `--long` adds the full repository path,
+allocated root disk size, base definition prefix, preparation stage and UTC
+creation/last-start timestamps. Existing workers have unknown timestamps until
+new starts are recorded; creation times are recorded only for new workers.
+Allocated disk size includes shared reflink blocks and is not reclaimable space.
+Missing or invalid profile/VM metadata appears as unknown.
 
 With Codex enabled, `run` opens interactive Codex. An optional `--prompt` supplies
 an initial task and must be nonempty; `--prompt -` reads stdin and supports
@@ -424,6 +435,8 @@ The on-disk state separates shared assets, prepared bases and individual workers
 │   └── base-images/                  # retained immutable generations
 └── instances/<worker-name>/
     ├── profile.json                  # settings saved when the worker was created
+    ├── created-at                    # UTC creation time (new workers)
+    ├── last-started-at               # UTC time of the latest VM launch
     ├── image-definition.sha256       # origin definition for safe setup retries
     ├── network-slot                  # reserved address/interface allocation
     ├── ssh_config                    # worker-specific key and host verification

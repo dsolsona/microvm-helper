@@ -37,6 +37,13 @@ class BaseInspectionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             for value in ('image.old', 'image.current', 'image.failed', 'current', 'retained', 'incomplete', 'unknown'):
                 self.assertIn(value, result.stdout)
+            self.assertNotIn('\t', result.stdout)
+            lines = result.stdout.splitlines()
+            for row in lines[1:]:
+                self.assertTrue(row.startswith('a' * 12 + '  '))
+                for heading, value in zip(('GENERATION', 'STATUS', 'CREATED', 'SEED'), row.split()[1:5]):
+                    self.assertEqual(row.index(value, lines[0].index(heading)), lines[0].index(heading))
+            self.assertIn('KiB', result.stdout)
             self.assertFalse((root / 'state/instances').exists())
 
     def test_corrupt_manifest_does_not_hide_other_generations(self):
@@ -52,8 +59,9 @@ class BaseInspectionTests(unittest.TestCase):
                 (pool / 'base-images/image.corrupt/manifest.json').write_text(content)
                 result = self.invoke(root, 'bases')
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('image.corrupt\tincomplete', result.stdout)
-                self.assertIn('image.good\tretained', result.stdout)
+                rows = [line.split() for line in result.stdout.splitlines()[1:]]
+                self.assertIn(['image.corrupt', 'incomplete'], [row[1:3] for row in rows])
+                self.assertIn(['image.good', 'retained'], [row[1:3] for row in rows])
 
     def test_info_selects_repository_definition_and_supports_old_bases(self):
         from microvm_helper import config

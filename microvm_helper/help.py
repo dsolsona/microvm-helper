@@ -40,7 +40,9 @@ COMMANDS = {
         'List shared base generations across repositories.',
         '',
         '''Shows definition, generation, current/retained/incomplete status, build
-        time, seed and allocated bytes. No repository, sudo or VM is needed.
+        time in UTC, seed and readable allocated size. Definition hashes use
+        12-character prefixes; base info shows full hashes and exact bytes.
+        No repository, sudo or VM is needed.
         Older bases have unknown build metadata. Allocated bytes include shared
         reflink blocks and do not estimate space reclaimable by deletion.''',
         'microvm bases\nmicrovm base info --repo /path/to/project'),
@@ -75,10 +77,17 @@ COMMANDS = {
         'cat task.txt | microvm run api --prompt -\nmicrovm codex api'),
     'list': (
         'List all workers across repositories, including partial setups.',
-        '',
-        '''Shows worker names and running/stopped state from the shared state pool.
-        No repo is needed. Use a listed name with status, ssh, codex or stop.''',
-        'microvm list\nmicrovm status worker-one'),
+        '[--long]',
+        '''Shows name, running/stopped/partial state, IP, repository, configured
+        CPU/RAM and shell/Codex terminal type. Resources come from the worker's
+        VM configuration, including creation-time overrides; these are not live usage.
+        --long adds full repository paths, allocated disk size, base definition
+        prefix, preparation stage and creation/last-start timestamps in UTC.
+        Older workers have unknown timestamps. Disk allocation includes shared
+        reflink blocks and is not reclaimable space. Missing metadata is unknown.
+        No repo is needed and no guest connection is made.
+        Use a listed name with status, ssh, codex or stop.''',
+        'microvm list\nmicrovm list --long\nmicrovm status worker-one'),
     'status': (
         'Report whether a named worker is running.',
         'NAME',
@@ -144,6 +153,7 @@ COMMANDS = {
 }
 
 OPTIONS = {
+    '--long': '--long         Show full worker paths, disk, base, stage and timestamps.',
     '--repo': '--repo PATH     Use this Git checkout instead of the current directory.',
     '--prompt': '--prompt TEXT|- Supply an initial Codex task; - reads stdin (Ctrl-D to finish).',
     '--rebuild': '--rebuild       Build a fresh base even when a matching cached base exists.',

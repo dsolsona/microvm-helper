@@ -386,6 +386,7 @@ start() {
             -- --config-file /vm.json --api-sock /api.socket --log-path /firecracker.log --level Info
         # Let later read-only status/list commands inspect the PID without another sudo login.
         sudo chown -h "$(id -u):$(id -g)" "$jail/firecracker.pid"
+        date -u '+%Y-%m-%dT%H:%M:%SZ' > "$state/last-started-at"
     fi
     local attempt
     for (( attempt=0; attempt<60; attempt++ )); do
@@ -418,7 +419,6 @@ stop() {
 }
 
 list_instances() (
-    printf '%-32s %-10s %s\n' NAME STATE IP
     local path label
     local -a names=()
     for path in "$base"/instances/*; do
@@ -430,8 +430,8 @@ list_instances() (
         if running; then label=running
         elif [[ -f $state/ready ]]; then label=stopped
         else label=partial; fi
-        printf '%-32s %-10s %s\n' "$name" "$label" "$guest"
-    done
+        printf '%s\t%s\t%s\n' "$name" "$label" "$guest"
+    done | "$python" "$lib/workers.py" "$base" "${1:-0}"
 )
 
 delete_instance() {
@@ -1099,7 +1099,7 @@ main() {
     if (( $# )); then shift; fi
     local name_given=0
     if (( $# )) && [[ $1 != --* ]]; then name=$1; name_given=1; shift; fi
-    local source=$repo prompt_given=0 rebuild=0
+    local source=$repo prompt_given=0 rebuild=0 detailed=0
     while (( $# )); do
         case "$1" in
             --prompt)
@@ -1119,6 +1119,9 @@ main() {
             --rebuild)
                 (( rebuild == 0 )) || fail '--rebuild may appear only once'
                 rebuild=1; shift ;;
+            --long)
+                (( detailed == 0 )) || fail '--long may appear only once'
+                detailed=1; shift ;;
             --repo)
                 (( $# >= 2 )) || fail '--repo needs a checkout path'
                 source=$repo # The public command has already resolved and validated --repo.
@@ -1132,12 +1135,16 @@ main() {
         *) fail "unknown action: $action (see --help)" ;;
     esac
     [[ $action == base || $rebuild == 0 ]] || fail '--rebuild is only valid with base'
+    [[ $action == list || $detailed == 0 ]] || fail '--long is only valid with list'
     [[ $action == run || $action == codex || $prompt_given == 0 ]] || fail '--prompt is only valid with run or codex'
     [[ $action != delete || $name_given == 1 ]] || fail 'delete requires an explicit NAME; guest disks are permanently removed'
     [[ $base == /* && $base != *$'\n'* && $base != *'"'* ]] || fail 'MICROVM_STATE_DIR must be an absolute path without quotes or newlines'
     [[ $base == "$(realpath -m -- "$base")" ]] || fail 'state path must be canonical, without symlinks or ..'
     if [[ $action == check ]]; then check; return; fi
-    if [[ $action == list ]]; then list_instances; return; fi
+    if [[ $action == list ]]; then
+        (( name_given == 0 )) || fail 'use list without a worker name'
+        list_instances "$detailed"; return
+    fi
     local auto_name=0
     if [[ $name_given == 0 && ( $action == setup || $action == run || $action == base ) ]]; then
         auto_name=1
@@ -1203,7 +1210,10 @@ if (( worker_exit_status != 0 )); then
 fi' EXIT
     fi
     if [[ $action == setup || $action == run || $action == base ]]; then
-        if [[ ! -f $state/profile.json ]]; then printf '%s\n' "$MICROVM_PROFILE" > "$state/profile.json"; fi
+        if [[ ! -f $state/profile.json ]]; then
+            printf '%s\n' "$MICROVM_PROFILE" > "$state/profile.json"
+            date -u '+%Y-%m-%dT%H:%M:%SZ' > "$state/created-at"
+        fi
         reserve_network
     fi
     case "$action" in

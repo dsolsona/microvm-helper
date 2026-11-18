@@ -38,6 +38,10 @@ def _main():
             seen.add(option)
             index += 1
             continue
+        if option == '--long' and args[0] == 'list' and option not in seen:
+            seen.add(option)
+            index += 1
+            continue
         if option not in ('--repo', '--prompt') or option in seen or index + 1 >= len(args):
             raise ValueError(f'unknown, duplicate or incomplete option: {option}; '
                              f'see microvm {args[0]} --help')
@@ -47,6 +51,8 @@ def _main():
         index += 2
     if name is not None and not re.fullmatch(r'[a-z][a-z0-9-]{0,31}', name):
         raise ValueError('NAME must be 1..32 lowercase letters, digits or hyphens')
+    if args[0] == 'list' and (name or seen - {'--long'}):
+        raise ValueError('use microvm list [--long]')
     if args[0] == 'bases':
         if name or seen:
             raise ValueError('use microvm bases without names or options')
