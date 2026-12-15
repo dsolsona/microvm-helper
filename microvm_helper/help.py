@@ -80,7 +80,7 @@ COMMANDS = {
         Later host edits do not sync automatically.''',
         'microvm run\nmicrovm run worker-one\n'
         "microvm run api --prompt 'Investigate the failing tests'\n"
-        'cat task.txt | microvm run api --prompt -\nmicrovm codex api'),
+        'microvm run api --prompt "$(cat task.txt)"\nmicrovm codex api'),
     'list': (
         'List all workers across repositories, including partial setups.',
         '[--long]',

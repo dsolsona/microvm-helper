@@ -1,5 +1,7 @@
 # uv packaging
 
+> Historical design notes. See the [README](../README.md) and [current base selection rules](shared-bases.md) for current behavior.
+
 Package the existing Python/Bash tool as an installable CLI. Keep the current
 source-checkout command and installer working. No runtime Python dependencies;
 uv_build is used only during builds. No publication or global installation.

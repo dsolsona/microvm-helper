@@ -1,44 +1,80 @@
-# Shared environment bases
+# Sharing and refreshing bases
 
-Base definitions are shared by their effective build inputs, independent of repo
-path or Git identity. Packages are normalized as a set. The key covers Docker,
-Codex, Tern, optional GitHub CLI installation, disk capacity, base-hook bytes,
-declared dependency files, extra checkout snapshots used by a base hook, and the
-guest image recipe version. CLI help, output and lifecycle edits do not change
-the key. Bump `BASE_IMAGE_VERSION` only for OS/kernel/runtime, provisioning or
-sealing changes. Worker setup hooks, login transfer, CPU and RAM sizing
-do not distinguish reusable dependency disks.
+Run `microvm base` after changing packages, tools or disk capacity. Run
+`microvm base --rebuild` when the environment settings stay the same but
+you want to refresh a base hook, cached dependencies or system packages.
+Use a new worker to pick up the result.
 
-Store definitions under `bases/<fingerprint>/` in the private shared state pool.
-Keep immutable generations and an atomic `base-image` pointer per definition.
-Unnamed `base` reuses a complete matching image before reserving a seed name or
-network slot. `base --rebuild` builds a fresh generation; `base NAME` explicitly
-adopts/seals a compatible seed. Failed rebuilds preserve the previous pointer.
-Workers always retain separate disks, source snapshots, identities and logins.
+Bases are cached by environment settings, independently of repository path or
+Git identity. Ten repos with matching packages, tools and disk capacity can reuse
+one prepared image. A repo may also reuse that image
+after being moved to another directory.
 
-New base disks default to 20 GiB. Existing disks are not resized. Existing explicit
-80 GiB settings remain valid. Old per-project bases remain available on disk but
-are not relabeled into the new cache: the old fingerprint included different
-inputs. Build one shared generation to adopt the new layout.
+Only these settings select the base.
 
-Prerequisite reporting shows each checked host capability and required command,
-with a check mark or cross. Failures are collected before returning nonzero;
-checks never create persistent VM state or prompt for sudo. Reflink capability
-is still verified by actual cloning rather than inferred from filesystem names.
+- Apt package names, normalized as a set, and optional Docker/Codex/Tern runtimes.
+- Optional GitHub CLI installation (`github_auth` also installs `gh`).
+- Effective disk capacity, including a `VM_DISK_GIB` override.
 
-Acceptance:
+Repository files, lockfiles, Git history, hook contents and helper recipe updates
+never invalidate a prepared base. Legacy
+`dependencies` lists are accepted but no longer used for base selection.
+Every new worker receives the invoking checkout's current files after cloning
+the base. Changing host files later does not synchronize an existing worker.
+Use `hooks.setup` for repository-specific preparation that must run on each new
+worker, including installing dependencies from its current lockfiles. A base
+hook only runs when you explicitly build or rebuild a base.
 
-- [x] Equivalent definitions in distinct repos use one base; packages, hook,
-      lockfile or disk changes select another definition.
-- [x] Cache hits allocate no seed or networking; explicit rebuild bypasses reuse.
-- [x] Fresh workers select the shared base; old worker lifecycle needs no source
-      checkout and preserves old disks/profiles.
-- [x] Checklists report both successes and failures; default/template/help use 20.
-- [x] Offline suite, uv installation, docs/syntax checks and focused reflink
-      publication pass; live-VM gaps remain explicit.
+Keep secrets and project-specific files out of shared caches. A different
+repository can inherit them. See [guest hooks](configuration.md#guest-hooks-and-code-layout).
 
-Interrupted workers record their image definition before later setup steps. A
-retry must match it; otherwise the disk is preserved and setup refuses to mark
-it ready. Legacy partial images without this marker require inspection and a new
-worker name. Already-ready legacy workers keep their lifecycle behavior. Effective
-disk overrides are stored in new profiles, so an ordinary retry retains capacity.
+## Inspect the cache
+
+`microvm base` reports and reuses an existing complete match without starting a
+seed. A miss builds a new definition. Each worker still gets its own writable
+disk, machine identity, source snapshot and optional credentials.
+
+Inspect cached bases without starting a VM.
+
+```sh
+microvm bases                         # all shared generations. No repo needed
+microvm base info                     # current generation for this checkout, as JSON
+microvm base info --repo /path/to/repo
+```
+
+New generations include a `manifest.json` recording their definition, UTC build
+time, originating seed, requested packages, enabled tools and disk capacity.
+Inspection also reports the generation path and allocated bytes. The list shows
+known repository names in `REPOS` (multiple repos may share a base). Seed names
+are build details available in `base info`. The list marks
+generations as current, retained or incomplete. Older bases remain usable and
+show unknown build metadata. The list uses 12-character definition prefixes,
+UTC timestamps and readable disk sizes. `base info` retains the full definition
+and exact byte counts. Allocated bytes include shared reflink blocks, so
+they are not a measure of reclaimable space. These commands do not delete images.
+`info` is reserved by `microvm base` for inspection rather than seed selection.
+
+## Rebuilds and older installations
+
+Use `microvm base --rebuild` to refresh a matching environment from a fresh seed,
+for example to update apt packages without changing the package list. It atomically
+replaces that definition's current generation. Existing workers and previous
+generations stay unchanged. A failed rebuild leaves the previous base selected.
+`microvm base NAME` explicitly adopts and seals a matching prepared seed, refusing
+active tasks or mismatched definitions. Retained generations, stopped seeds and
+collected results need explicit manual cleanup when no longer needed. Interrupted
+preparation is preserved for diagnosis rather than overwritten. A partial worker
+can resume only with the image definition recorded at creation. A mismatch is
+refused. Legacy partial workers without that record require a new worker name.
+Already-ready legacy workers continue to start and reconnect normally.
+
+Older versions kept bases under `projects/<repo-id>/`. Those bases and existing
+worker disks remain on disk. Run `microvm base` once to build a shared generation
+using the new fingerprint. Old images are not automatically relabeled or shrunk.
+
+Existing shared bases with the older source-dependent identity are reused using
+their saved worker profiles to verify packages, tools and actual disk capacity.
+The launcher creates a reflinked generation under the stable environment key.
+It does not boot a seed, reinstall packages or change the original base disk.
+
+[Back to the README](../README.md)

@@ -1,5 +1,7 @@
 # Portable development microVMs
 
+> Historical design notes. See the [README](../README.md) and [current base selection rules](shared-bases.md) for current behavior.
+
 An independent Python 3.11+/Bash command, using only standard libraries, extracts
 Almanac's Firecracker lifecycle. No Almanac checkout, Makefile or Docker stack is
 required. Linux x86_64, KVM, sudo and reflink storage remain host requirements.
