@@ -31,6 +31,8 @@ COMMANDS = {
         creates a seed, installs dependencies, runs hooks.base and seals its disk.
         NAME explicitly selects a prepared seed to seal; otherwise generates a name.
         The seed is stopped and preserved. Existing workers keep their own disks.
+        Repo edits, lockfiles and hook changes never invalidate a prepared base.
+        Use --rebuild when you choose to refresh packages or prepared caches.
         Use base info [--repo PATH] to print the current generation and build
         manifest as JSON without starting a VM. info is reserved for inspection
         and cannot be combined with --rebuild.
@@ -40,7 +42,9 @@ COMMANDS = {
         'List shared base generations across repositories.',
         '',
         '''Shows definition, generation, current/retained/incomplete status, build
-        time in UTC, seed and readable allocated size. Definition hashes use
+        time in UTC, known repositories and readable allocated size. Shared bases
+        can list multiple repositories. Seed details remain in base info.
+        Definition hashes use
         12-character prefixes; base info shows full hashes and exact bytes.
         No repository, sudo or VM is needed.
         Older bases have unknown build metadata. Allocated bytes include shared
@@ -70,6 +74,8 @@ COMMANDS = {
         in tmux, or native Tern when tern = true. --prompt optionally supplies an
         initial task; it requires Codex. Disconnecting leaves the worker running.
         Existing workers retain their original code, settings and session.
+        If Codex has exited, resumes the latest saved conversation for its workspace,
+        or starts fresh without history. An explicit --prompt starts fresh.
         Reconnect: microvm ssh NAME or microvm codex NAME.
         Later host edits do not sync automatically.''',
         'microvm run\nmicrovm run worker-one\n'
@@ -108,11 +114,13 @@ COMMANDS = {
         Exiting the shell leaves the worker running. Stop it with microvm stop NAME.''',
         'microvm ssh worker-one'),
     'codex': (
-        'Open or reconnect to Codex in an existing Codex-enabled worker.',
+        'Open, resume or reconnect to Codex in an existing Codex-enabled worker.',
         'NAME [--prompt TEXT|-]',
         '''Starts the worker if needed and attaches using its saved Tern/tmux settings.
-        Creates interactive Codex if there is no session; an initial --prompt is
-        optional. An existing session is preserved and refuses a replacement prompt.
+        If no Codex process is running, resumes the latest saved conversation for
+        the worker workspace, or starts fresh without history. An explicit --prompt
+        starts a fresh conversation. An existing session is preserved and refuses
+        a replacement prompt.
         Reconnecting never replays an earlier task. No source checkout is needed.
         Requires codex = true in the saved profile; otherwise use microvm ssh NAME.''',
         'microvm codex api\nmicrovm codex api --prompt "Investigate the failing tests"'),

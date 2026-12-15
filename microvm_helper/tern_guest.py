@@ -73,9 +73,10 @@ def restore(data, env):
         if Path(f"/proc/{int(child['pid'])}/task/{int(child['pid'])}/children").read_text().strip():
             print('restored shell has background work; reconnecting without replacing it', file=sys.stderr)
             return
-        # Tern restores login shells. Recreate only the owned idle pane, retaining prompt consumption.
+        # Clear only the owned idle pane; the launcher selects the prompt and refreshes its runner.
         PROMPT_USED.touch(mode=0o600)
-        launch(data, env)
+        subprocess.run([RUNTIME + '/tern', 'kill', 'session', SESSION_NAME],
+                       env=env, check=True, timeout=10)
         return
 
 

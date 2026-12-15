@@ -570,6 +570,13 @@ select_base() {
     base_key=$(dependency_fingerprint host) || return 1
     image_pool=$base/bases/$base_key
     [[ $image_pool == "$(realpath -m -- "$image_pool")" ]] || fail 'base directory must not contain symlinks'
+    if [[ ! -e $image_pool/base-image ]]; then
+        local legacy
+        legacy=$("$python" "$lib/config.py" legacy-base) || return 1
+        if [[ -n $legacy ]]; then
+            "$python" "$lib/bases.py" migrate "$image_pool" "$legacy" "$base_key" || return 1
+        fi
+    fi
 }
 
 reuse_base() {
@@ -1001,6 +1008,7 @@ setup() {
 }
 
 launch_agent() {
+    if (( tern )); then restore_tern_agent; fi
     local session_status=0
     ssh_guest dev 'if test -f /home/dev/.codex/microvm-terminal-tern; then
 python3 /usr/local/lib/microvm-tern/session.py status codex
@@ -1024,7 +1032,7 @@ set -euo pipefail
 cat > /home/dev/.codex/microvm-run <<'RUNNER'
 #!/usr/bin/env bash
 set -euo pipefail
-args=()
+args=(resume --last)
 if [[ -s /home/dev/.codex/microvm-prompt.txt && ! -e /home/dev/.codex/microvm-prompt.used ]]; then
     IFS= read -r -d '' prompt < /home/dev/.codex/microvm-prompt.txt || true
     args=(-- "$prompt")
@@ -1247,7 +1255,6 @@ fi' EXIT
             if [[ $action == codex ]] && (( tern )); then
                 check_legacy_agent
                 prepare_tern
-                restore_tern_agent
                 launch_agent
                 flock -u 9
                 connect_tern

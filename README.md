@@ -166,7 +166,6 @@ codex = true
 tern = true
 codex_auth = true
 github_auth = true
-dependencies = ["package.json", "package-lock.json"]
 
 [hooks]
 base = "base.sh"
@@ -194,7 +193,7 @@ The profile is data: the host never sources it as a shell script.
 | `tern` | `false` | Native guest Stencil Tern and automatic laptop attachment; requires Codex |
 | `codex_auth` | `false` | Copy the host's file-based Codex login once; requires Codex |
 | `github_auth` | `false` | Install `gh`, copy its host GitHub login and configure HTTPS Git |
-| `dependencies` | `[]` | Existing files relative to the primary checkout that invalidate its base |
+| `dependencies` | `[]` | Legacy setting, accepted but ignored; repo files never invalidate a base |
 | `repositories` | `{}` | Extra local Git checkouts, relative to this repo or absolute |
 | `hooks.base` | absent | Guest script relative to `.microvm.d/`, run during each base build |
 | `hooks.setup` | absent | Guest script relative to `.microvm.d/`, run during worker setup |
@@ -233,8 +232,7 @@ Later host changes never synchronize over guest edits. The host Git database,
 filesystem and Docker socket are never mounted into a guest.
 
 For example, with `python3-venv` in `packages`, `.microvm.d/base.sh` could install
-reusable Python dependencies. Register `base = "base.sh"` under `[hooks]` and list
-`requirements.txt` in the top-level `dependencies` array:
+reusable Python dependencies. Register `base = "base.sh"` under `[hooks]`:
 
 ```sh
 #!/usr/bin/env bash
@@ -283,9 +281,9 @@ provide forensic credential erasure.
 
 ### Sharing bases between repositories
 
-Bases are cached by their build definition, independently of repository path or
-Git identity. Ten repos with matching packages, tools, base hook and declared
-dependency inputs can reuse one prepared image. A repo may also reuse that image
+Bases are cached by environment settings, independently of repository path or
+Git identity. Ten repos with matching packages, tools and disk capacity can reuse
+one prepared image. A repo may also reuse that image
 after being moved to another directory.
 
 The fingerprint includes:
@@ -293,21 +291,21 @@ The fingerprint includes:
 - Apt package names, normalized as a set, and optional Docker/Codex/Tern runtimes.
 - Optional GitHub CLI installation (`github_auth` also installs `gh`).
 - Effective disk capacity, including a `VM_DISK_GIB` override.
-- The base hook's contents and selected dependency file names, contents and modes.
-- Extra repositories' full non-ignored snapshots and HEAD when a base hook is
-  present, since it may use those codebases to prepare dependencies.
-- The guest image recipe version, covering the OS/kernel, runtimes, provisioning
-  and sealing. CLI help, output and lifecycle changes do not invalidate bases.
 
-Worker setup hooks, Codex login transfer, CPU/RAM sizing and the primary repo's
-ordinary source edits do not distinguish dependency bases. Different lockfiles
-or base-hook contents select different images even if the package list matches.
+Repository files, lockfiles, Git history, hook contents and helper recipe updates
+never invalidate a prepared base. You decide when it is old: `microvm base
+--rebuild` explicitly refreshes its packages and prepared caches. Legacy
+`dependencies` lists are accepted but no longer used for base selection.
+Every new worker receives the invoking checkout's current files after cloning
+the base; changing host files later does not synchronize an existing worker.
+Use `hooks.setup` for repository-specific preparation that must run on each new
+worker, including installing dependencies from its current lockfiles. A base
+hook only runs when you explicitly build or rebuild a base.
 
-List every primary-repo file used to build reusable artifacts in `dependencies`.
-Hooks must not build a base from undeclared source files or assume a particular
-host checkout path. Otherwise two definitions may appear equivalent while
-requiring different artifacts. Listed files and hooks must exist and remain
-inside their allowed directories; hooks must be included by Git's snapshot rules.
+Existing shared bases with the older source-dependent identity are reused using
+their saved worker profiles to verify packages, tools and actual disk capacity.
+The launcher creates a reflinked generation under the stable environment key;
+it does not boot a seed, reinstall packages or change the original base disk.
 
 `microvm base` reports and reuses an existing complete match without starting a
 seed. A miss builds a new definition. Each worker still gets its own writable
@@ -323,7 +321,9 @@ microvm base info --repo /path/to/repo
 
 New generations include a `manifest.json` recording their definition, UTC build
 time, originating seed, requested packages, enabled tools and disk capacity.
-Inspection also reports the generation path and allocated bytes. The list marks
+Inspection also reports the generation path and allocated bytes. The list shows
+known repository names in `REPOS` (multiple repos may share a base). Seed names
+are build details available in `base info`. The list marks
 generations as current, retained or incomplete; older bases remain usable and
 show unknown build metadata. The list uses 12-character definition prefixes,
 UTC timestamps and readable disk sizes; `base info` retains the full definition
@@ -363,6 +363,13 @@ an initial task and must be nonempty; `--prompt -` reads stdin and supports
 terminal editing. Codex runs with full guest access and no approval
 prompts. With Tern disabled it runs in guest tmux.
 Closing the terminal preserves its process; stopping the VM ends guest processes.
+After stopping the VM or rebooting the laptop, `microvm codex NAME` boots the
+worker and resumes its latest saved Codex conversation for the task workspace.
+It starts fresh when there is no saved conversation. This also applies to
+`microvm run NAME` and restored Tern panes. An explicit `--prompt` starts a fresh
+conversation when no session is running; it is never replayed on reconnection.
+Conversation recovery preserves saved history; interrupted commands and tasks
+do not automatically continue running.
 With Tern enabled, a failed laptop connection leaves the worker and task intact;
 retry using `microvm codex NAME`.
 The Tern session uses the worker's name. Reconnecting also renames an older

@@ -31,7 +31,7 @@ class ConfigurationTests(unittest.TestCase):
                 with self.subTest(text=text), self.assertRaises(ValueError):
                     self.config.load(repo)
 
-    def test_fingerprints_follow_dependencies_and_hook_bytes_but_not_source_edits(self):
+    def test_base_identity_survives_dependency_hook_and_source_edits(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = Path(directory)
             subprocess.run(['git', 'init', '-q', str(repo)], check=True)
@@ -46,10 +46,12 @@ class ConfigurationTests(unittest.TestCase):
             (repo / 'app.py').write_text('ordinary code')
             self.assertEqual(initial, self.config.fingerprint(profile))
             lock.write_text('two')
-            self.assertNotEqual(initial, self.config.fingerprint(profile))
+            self.assertEqual(initial, self.config.fingerprint(profile))
             lock.write_text('one')
             hook.write_text('echo second')
-            self.assertNotEqual(initial, self.config.fingerprint(profile))
+            self.assertEqual(initial, self.config.fingerprint(profile))
+            lock.unlink()
+            self.assertEqual(initial, self.config.fingerprint(self.config.load(repo)))
 
     def test_matching_environments_share_a_key_across_repositories(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -91,16 +93,6 @@ class ConfigurationTests(unittest.TestCase):
             launcher.write_text(launcher.read_text().replace('Worker:', 'Development worker:'))
             self.assertEqual(initial, copied.fingerprint(profile))
 
-    def test_guest_image_recipe_revision_invalidates_prepared_dependencies(self):
-        from unittest.mock import patch
-        with tempfile.TemporaryDirectory() as directory:
-            repo = Path(directory)
-            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
-            profile = self.config.load(repo)
-            initial = self.config.fingerprint(profile)
-            with patch.object(self.config, 'BASE_IMAGE_VERSION', self.config.BASE_IMAGE_VERSION + 1):
-                self.assertNotEqual(initial, self.config.fingerprint(profile))
-
     def test_default_disk_is_20_gib_and_disk_overrides_select_different_bases(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as directory:
@@ -119,7 +111,7 @@ class ConfigurationTests(unittest.TestCase):
                         self.config.load(repo)
             self.assertEqual(tomllib.loads(self.config.DEFAULT)['vm']['disk_gib'], 20)
 
-    def test_extra_repo_executable_mode_invalidates_its_prepared_base(self):
+    def test_extra_repo_changes_do_not_invalidate_the_base(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             primary, extra = root / 'primary', root / 'extra'
@@ -139,7 +131,9 @@ class ConfigurationTests(unittest.TestCase):
             profile = self.config.load(primary)
             initial = self.config.fingerprint(profile)
             executable.chmod(0o755)
-            self.assertNotEqual(initial, self.config.fingerprint(profile))
+            self.assertEqual(initial, self.config.fingerprint(profile))
+            executable.write_text('changed source')
+            self.assertEqual(initial, self.config.fingerprint(profile))
 
     def test_linked_worktrees_share_project_base_and_sibling_repo_is_resolved(self):
         with tempfile.TemporaryDirectory() as directory:

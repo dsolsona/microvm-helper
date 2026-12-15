@@ -229,8 +229,9 @@ else:
         (folder / 'process.json').write_text(json.dumps({'child': shell, 'foreground': shell}))
         assert guest.main() == 0
         calls = [json.loads(line) for line in (folder / 'native-calls').read_text().splitlines()]
-        assert calls[-2] == ['kill', 'session', 'worker-one'], 'restored login shell was mistaken for Codex'
-        assert calls[-1][0:3] == ['new', 'tab', 'worker-one']
+        assert calls[-1] == ['kill', 'session', 'worker-one'], 'restored login shell was mistaken for Codex'
+        assert len(calls) == len(before.splitlines()) + 1, 'restore launched Codex before prompt selection'
+        assert not guest.active(json.loads((folder / 'sessions.json').read_text()))
         assert guest.PROMPT_USED.exists(), 'restoring a shell could replay the initial task'
         (folder / 'sessions.json').write_text(json.dumps(listing(False, 0)))
         sys.argv = ['session.py', 'launch']

@@ -41,10 +41,38 @@ class BaseInspectionTests(unittest.TestCase):
             lines = result.stdout.splitlines()
             for row in lines[1:]:
                 self.assertTrue(row.startswith('a' * 12 + '  '))
-                for heading, value in zip(('GENERATION', 'STATUS', 'CREATED', 'SEED'), row.split()[1:5]):
+                for heading, value in zip(('GENERATION', 'STATUS', 'CREATED', 'REPOS'), row.split()[1:5]):
                     self.assertEqual(row.index(value, lines[0].index(heading)), lines[0].index(heading))
             self.assertIn('KiB', result.stdout)
             self.assertFalse((root / 'state/instances').exists())
+
+    def test_listing_shows_known_repositories_instead_of_seed_names(self):
+        from test_launcher import profile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            old_key, new_key = 'a' * 64, 'b' * 64
+            for key in (old_key, new_key):
+                image = root / 'state/bases' / key / 'base-images/image.fixture'
+                image.mkdir(parents=True)
+                for artifact in ('rootfs.ext4', 'vmlinux', 'firecracker', 'jailer', 'dependencies.sha256'):
+                    (image / artifact).write_text('fixture')
+                if key == new_key:
+                    (image / 'manifest.json').write_text(json.dumps({
+                        'imported_from': str(root / 'state/bases' / old_key / 'base-images/image.old')}))
+            for name, repo in (('one', '/moved/almanac'), ('two', '/other/api'), ('duplicate', '/moved/almanac')):
+                worker = root / 'state/instances' / name
+                worker.mkdir(parents=True)
+                (worker / 'profile.json').write_text(json.dumps(profile(repo)))
+                (worker / 'image-definition.sha256').write_text(old_key + '\n')
+            broken = root / 'state/instances/broken'
+            broken.mkdir()
+            (broken / 'profile.json').write_text('{')
+            result = self.invoke(root, 'bases')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('REPOS', result.stdout.splitlines()[0])
+            self.assertNotIn('SEED', result.stdout.splitlines()[0])
+            for row in result.stdout.splitlines()[1:]:
+                self.assertIn('almanac,api', row)
 
     def test_corrupt_manifest_does_not_hide_other_generations(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -108,6 +136,7 @@ class BaseInspectionTests(unittest.TestCase):
             self.assertTrue(data['created_at'].endswith('+00:00'))
             self.assertNotIn('/private/repo', json.dumps(data))
             self.assertNotIn('codex_auth', data)
+            self.assertEqual(data['repo'], 'repo')
 
     def test_inspection_rejects_build_options(self):
         with tempfile.TemporaryDirectory() as directory:

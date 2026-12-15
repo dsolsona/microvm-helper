@@ -169,6 +169,7 @@ start() { :; }
 check_local_tern() { :; }
 check_legacy_agent() { :; }
 prepare_tern() { :; }
+restore_tern_agent() { :; }
 ssh_guest() {
     if [[ $2 == 'if test '* ]]; then return 1; fi
     if [[ $* == 'dev bash -s' ]]; then cat >/dev/null
@@ -183,6 +184,75 @@ main run interactive''', root, profile(root, codex=True, tern=tern))
                 self.assertIn('Worker interactive is running.', result.stdout)
                 self.assertIn('microvm codex interactive', result.stdout)
                 self.assertEqual(result.stdout.splitlines()[-1], 'tern' if tern else 'tmux')
+
+    def test_codex_runner_resumes_after_restart_without_replaying_prompts(self):
+        for tern in (False, True):
+            for scenario in ('restart', 'prompt', 'live', 'live-prompt', 'unknown', 'restored', 'restored-prompt'):
+                if scenario.startswith('restored') and not tern:
+                    continue
+                with self.subTest(tern=tern, scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    guest = root / 'guest/.codex'
+                    guest.mkdir(parents=True)
+                    # Existing workers can have a runner written by an older helper.
+                    runner = guest / 'microvm-run'
+                    runner.write_text('#!/bin/sh\nexit 91\n')
+                    runner.chmod(0o700)
+                    task = f'Check "quoted text"\nand literal $(touch "{root}/unexpected")'
+                    (guest / 'microvm-prompt.txt').write_text(task)
+                    if tern:
+                        (guest / 'microvm-terminal-tern').touch()
+                    tools = root / 'tools'
+                    tools.mkdir()
+                    codex = tools / 'codex'
+                    codex.write_text('#!/bin/sh\nprintf "%s\\0" "$@" >> "$CODEX_ARGS"\n')
+                    codex.chmod(0o700)
+                    result = shell(r'''export PATH="$repo/tools:$PATH" CODEX_ARGS="$repo/args"
+export GUEST_RUNNER="$repo/guest/.codex/microvm-run"
+scenario=$1
+if [[ $scenario == *prompt ]]; then prompt=$2; fi
+if [[ $scenario == live* ]]; then touch "$repo/live"; fi
+restore_tern_agent() {
+    if [[ $scenario == restored* ]]; then
+        touch "$repo/guest/.codex/microvm-prompt.used"
+        touch "$repo/restored"
+    fi
+}
+ssh_guest() {
+    if [[ $2 == 'if test '* ]]; then
+        if [[ $scenario == unknown ]]; then return 255; fi
+        [[ -f $repo/live || ( $scenario == restored* && ! -f $repo/restored ) ]]
+        return
+    fi
+    local program
+    if [[ $* == 'dev bash -s' ]]; then program=$(cat); else program=$2; fi
+    program=${program//\/home\/dev/$repo/guest}
+    bash -c 'tmux() { "${@: -1}"; }; python3() { "$GUEST_RUNNER"; }; eval "$1"' test "$program"
+}
+launch_agent
+# A second launch after the first process exits must resume without its old task.
+if [[ $scenario == prompt || $scenario == restored-prompt ]]; then "$GUEST_RUNNER"; fi
+''', root, profile(root, codex=True, tern=tern), scenario, task)
+                    if scenario in ('unknown', 'live-prompt'):
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn('could not inspect Codex session' if scenario == 'unknown'
+                                      else 'Codex session already exists', result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                    if scenario in ('live', 'live-prompt', 'unknown'):
+                        self.assertFalse((root / 'args').exists())
+                        self.assertFalse((guest / 'microvm-prompt.used').exists())
+                    else:
+                        args = (root / 'args').read_text().split('\0')[:-1]
+                        options = ['--sandbox', 'danger-full-access', '--ask-for-approval', 'never',
+                                   '-c', f'projects."{root}/guest/workspace".trust_level="trusted"']
+                        expected = options + ['resume', '--last']
+                        if scenario in ('prompt', 'restored-prompt'):
+                            expected = options + ['--', task] + expected
+                        self.assertEqual(args, expected)
+                        self.assertTrue((guest / 'microvm-prompt.used').exists())
+                    self.assertEqual((guest / 'microvm-prompt.txt').read_text(), task)
+                    self.assertFalse((root / 'unexpected').exists())
 
     def test_explicit_empty_prompts_and_prompts_without_codex_are_still_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -271,7 +341,7 @@ launch_agent() { echo launch; }
 connect_tern() { echo connect; }
 main codex native''', root)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.splitlines(), ['preflight', 'start', 'prepare', 'restore', 'launch', 'connect'])
+            self.assertEqual(result.stdout.splitlines(), ['preflight', 'start', 'prepare', 'launch', 'connect'])
 
 
 if __name__ == '__main__':

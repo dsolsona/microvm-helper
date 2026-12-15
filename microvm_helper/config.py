@@ -5,14 +5,11 @@ import os
 from pathlib import Path
 import re
 import shlex
-import stat
 import subprocess
 import sys
 import tomllib
 
 FLAGS = ('docker', 'codex', 'tern', 'github_auth', 'codex_auth')
-# Bump for guest OS/kernel/runtime, provisioning or sealing changes, never CLI edits.
-BASE_IMAGE_VERSION = 1
 DEFAULT = '''# Optional guest tools and host login transfer (all default to false).
 packages = []
 docker = false
@@ -20,9 +17,6 @@ codex = false
 tern = false
 github_auth = false
 codex_auth = false
-
-# Files whose changes require rebuilding this repo's prepared base.
-dependencies = []
 
 # Additional local Git checkouts, copied independently to /home/dev/repos/NAME.
 [repositories]
@@ -95,8 +89,10 @@ def load(repo):
     dependencies = data.setdefault('dependencies', [])
     if not isinstance(dependencies, list):
         raise ValueError('dependencies must be a list of relative files')
+    # Older profiles may still declare dependencies; source files no longer select bases.
     for value in dependencies:
-        relative_file(repo, value)
+        if not isinstance(value, str) or not value or Path(value).is_absolute() or '..' in Path(value).parts:
+            raise ValueError('dependencies must be relative file paths without ..')
     repositories = data.setdefault('repositories', {})
     if not isinstance(repositories, dict):
         raise ValueError('repositories must be a table of name = local Git checkout')
@@ -128,38 +124,39 @@ def load(repo):
 
 
 def fingerprint(profile):
-    digest = hashlib.sha256()
     settings = {key: profile[key] for key in ('docker', 'codex', 'tern')}
     settings['github_cli'] = profile['github_auth']
     settings['packages'] = sorted(set(profile['packages']))
     settings['disk_gib'] = disk_capacity(profile)
-    settings['image_version'] = BASE_IMAGE_VERSION
-    digest.update(json.dumps(settings, sort_keys=True).encode())
-    root = Path(profile['repo'])
-    for name in sorted(set(profile['dependencies'])):
-        path = relative_file(root, name)
-        digest.update(name.encode() + b'\0' + path.read_bytes() + b'\0')
-        digest.update(str(stat.S_IMODE(path.stat().st_mode)).encode())
-    base_hook = profile['hooks'].get('base')
-    if base_hook:
-        digest.update(b'base-hook\0' + relative_file(root / '.microvm.d', base_hook).read_bytes() + b'\0')
-    # Extra repositories can have any build system; conservatively fingerprint their snapshot.
-    for label, source in sorted(profile['repositories'].items()) if base_hook else ():
-        digest.update(label.encode() + b'\0' + git(source, 'rev-parse', 'HEAD').encode())
-        paths = subprocess.check_output(['git', '-C', source, 'ls-files', '--cached',
-                                         '--others', '--exclude-standard', '-z']).split(b'\0')
-        for name in sorted(set(paths) - {b''}):
-            path = Path(source) / os.fsdecode(name)
-            digest.update(name + b'\0')
-            if path.is_symlink():
-                digest.update(os.fsencode(os.readlink(path)))
-            elif path.is_file():
-                digest.update(str(stat.S_IMODE(path.stat().st_mode)).encode() + b'\0')
-                digest.update(path.read_bytes())
-            else:
-                digest.update(b'<absent>')
-            digest.update(b'\0')
-    return digest.hexdigest()
+    return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+
+
+def legacy_base(profile):
+    """Find a prepared old base using its saved worker environment, not today's source."""
+    state = state_directory()
+    candidates = {}
+    for path in (state / 'instances').glob('*/profile.json'):
+        try:
+            saved = json.loads(path.read_text())
+            if fingerprint(saved) != fingerprint(profile):
+                continue
+            key = (path.parent / 'image-definition.sha256').read_text().strip()
+            if not re.fullmatch(r'[0-9a-f]{64}', key):
+                continue
+            pool = state / 'bases' / key
+            image = (pool / 'base-image').resolve(strict=True)
+            if image.parent != pool / 'base-images':
+                continue
+            if (image / 'dependencies.sha256').read_text().strip() != key:
+                continue
+            if not all((image / name).is_file() for name in ('rootfs.ext4', 'vmlinux', 'firecracker', 'jailer')):
+                continue
+            if (image / 'rootfs.ext4').stat().st_size != disk_capacity(profile) * 1024**3:
+                continue
+            candidates[image] = (pool / 'base-image').lstat().st_mtime_ns
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return str(max(candidates, key=lambda image: (candidates[image], str(image)))) if candidates else ''
 
 
 def shell(profile):
@@ -176,6 +173,8 @@ def main():
         print(shell(profile))
     elif action == 'fingerprint':
         print(fingerprint(profile))
+    elif action == 'legacy-base':
+        print(legacy_base(profile))
     elif action == 'packages':
         for package in profile['packages']:
             sys.stdout.buffer.write(package.encode() + b'\0')
