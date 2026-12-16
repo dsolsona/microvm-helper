@@ -71,6 +71,9 @@ class ProxyTests(unittest.TestCase):
                         '-addext', 'basicConstraints=CA:FALSE', '-out', cert, '-keyout', key],
                        check=True, capture_output=True)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        # The probe closes after the handshake. Avoid racing TLS 1.3 ticket
+        # writes against that close so recv still checks for application data.
+        ctx.num_tickets = 0
         ctx.load_cert_chain(cert, key)
         listener = self.listen()
         listener.settimeout(5)

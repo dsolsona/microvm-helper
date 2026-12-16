@@ -155,3 +155,11 @@ This fixture used temporary tool paths and did not boot the Ubuntu image.
 No Firecracker boot, host networking changes, personal logins, keyring,
 live GitHub App, provider traffic or real Codex session were used. See the
 [host smoke test](agent-proxy.md#host-smoke-test) for the remaining VM check.
+
+Host verification on Python 3.14 initially saw a broken pipe in the
+disposable TLS server after the probe closed. Disabling TLS 1.3 session
+tickets in that fixture retained the assertion that the client sends no
+application data. The focused test then passed 30 consecutive runs.
+Host make check passed 70 of 72 tests, including the four reflink checks
+skipped in the guest. The two guest-only integration tests were skipped
+on the host. Tern checks passed.
