@@ -1,7 +1,11 @@
+import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
+import ssl
 import subprocess
 import tempfile
 import unittest
@@ -57,6 +61,89 @@ class ProxyTests(unittest.TestCase):
         with self.assertRaises(OSError):
             proxy.client(['http'])
 
+    @unittest.skipUnless(shutil.which('openssl'), 'needs openssl to create a throwaway leaf')
+    def test_github_connect_stops_after_local_tls(self):
+        cert = self.root / 'cert'
+        key = self.root / 'key'
+        subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt',
+                        'ec_paramgen_curve:P-256', '-nodes', '-days', '1', '-subj', '/CN=fixture',
+                        '-addext', 'subjectAltName=DNS:github.com,DNS:api.github.com',
+                        '-addext', 'basicConstraints=CA:FALSE', '-out', cert, '-keyout', key],
+                       check=True, capture_output=True)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        listener = self.listen()
+        listener.settimeout(5)
+        password = 'ab' * 32
+
+        def serve():
+            with listener.accept()[0] as conn:
+                conn.settimeout(5)
+                with conn.makefile('rb') as stream:
+                    def headers():
+                        lines = []
+                        while (line := stream.readline()) not in (b'', b'\r\n'):
+                            lines.append(line)
+                        return b''.join(lines)
+                    self.assertNotIn(b'Authorization', headers())
+                    conn.sendall(b'HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n'
+                                 b'Proxy-Authenticate: Basic realm="agent-proxy"\r\n\r\n')
+                    request = headers()
+                    self.assertIn(b'CONNECT github.com:443 HTTP/1.1', request)
+                    self.assertIn(base64.b64encode(('ap:' + password).encode()), request)
+                    conn.sendall(b'HTTP/1.1 200 OK\r\n\r\n')
+                    with ctx.wrap_socket(conn, server_side=True) as tls:
+                        self.assertEqual(tls.recv(1), b'')
+
+        with ThreadPoolExecutor(1) as pool, patch.object(proxy, 'daemon_owns', return_value=True):
+            result = pool.submit(serve)
+            proxy.gateway(None, {'github': listener.getsockname()[1]},
+                          {'github.pem': cert.read_text(), 'github.password': password})
+            result.result(timeout=5)
+
+    def test_http_environment_and_codex_runner(self):
+        env = self.root / 'proxy.sh'
+        with patch.object(proxy_guest, 'ENV', env), patch.object(proxy_guest, 'listeners'), \
+                patch.object(proxy_guest.os, 'fchown'):
+            proxy_guest.install({'http': 3128}, {}, b'')
+        (self.root / '.codex').mkdir()
+        (self.root / '.microvm.d').mkdir()
+        hook = self.root / '.microvm.d/setup.sh'
+        hook.write_text('''test "$http_proxy" = http://127.0.0.1:3128
+test "$https_proxy" = "$HTTP_PROXY" && test "$HTTPS_PROXY" = "$HTTP_PROXY"
+test "$NO_PROXY" = "$no_proxy" && test "$no_proxy" = localhost,127.0.0.1,::1
+echo setup-ok
+''')
+        for tern in (False, True):
+            marker = self.root / '.codex/microvm-terminal-tern'
+            if tern:
+                marker.touch()
+            settings = profile(self.root, agent_proxy=dict(http=True), hooks=dict(setup='setup.sh'),
+                               codex=True, tern=tern)
+            result = shell(r'''restore_tern_agent() { :; }
+ssh_guest() {
+    if [[ $2 == 'if test '* ]]; then return 1; fi
+    if [[ $2 == bash ]]; then
+        local script
+        script=$(cat)
+        script=${script//\/home\/dev/$repo}
+        script=${script//\/etc\/profile.d\/microvm-proxy.sh/$repo/proxy.sh}
+        shift 4
+        SCRIPT=$script bash -c 'tmux() { :; }; python3() { :; }; eval "$SCRIPT"' test "$@"
+        return
+    fi
+    local cmd=${2//\/etc\/profile.d\/microvm-proxy.sh/$repo/proxy.sh}
+    cmd=${cmd//\/home\/dev\/workspace\/.worktrees\/codex/$repo}
+    cmd=${cmd//\/home\/dev/$repo}
+    bash -c "$cmd"
+}
+run_hook setup
+launch_agent
+''', self.root, settings)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('setup-ok', result.stdout)
+            self.assertIn(f'. {env}', (self.root / '.codex/microvm-run').read_text())
+
     def test_untrusted_listener_receives_no_secrets(self):
         with socket.socket() as fake:
             fake.bind(('127.0.0.1', 0))
@@ -77,6 +164,9 @@ class ProxyTests(unittest.TestCase):
             self.assertTrue(tunnel.path.exists())
         tunnel.stop()
         self.assertFalse(tunnel.path.exists())
+        tunnel.pidfile.write_text(str(os.getpid()))
+        tunnel.stop()
+        self.assertFalse(tunnel.pidfile.exists())
         tunnel.path.symlink_to(self.client)
         with self.assertRaises(ValueError):
             tunnel.stop()
@@ -92,6 +182,8 @@ class ProxyTests(unittest.TestCase):
             self.assertIn('MICROVM_AGENT_PROXY=worker:http,github', result.stderr)
             self.assertFalse((self.root / 'state').exists())
         os.environ['MICROVM_AGENT_PROXY'] = 'worker:http,github'
+        result = shell('main setup', self.root, settings)
+        self.assertIn('explicit worker NAME', result.stderr)
         state = self.root / 'state/instances/worker'
         program = '''check() { :; }
 select_base() { image_pool=$repo/pool; }
@@ -138,7 +230,7 @@ open_shell() { echo shell; }
     def test_wrapper_arguments_signals_and_environment(self):
         listener = self.listen()
         with patch.object(proxy_guest, 'ROOT', self.root):
-            wrapper = self.file('gh', proxy_guest.wrapper('gh'))
+            wrapper = self.file('gh', proxy_guest.wrapper('gh').replace(b'/usr/bin/gh', b'/usr/bin/true'))
         wrapper.chmod(0o700)
         fake = self.root / 'ap'
         fake.write_text('''#!/bin/sh
@@ -201,11 +293,17 @@ http:
         gh = self.root / 'gh'
         tools = self.root / 'stock'
         tools.mkdir()
-        gh.write_bytes(gh.read_bytes().replace(b'PATH=/usr/bin:', f'PATH={tools}:/usr/bin:'.encode()))
         stock = tools / 'gh'
+        gh.write_bytes(gh.read_bytes().replace(b'PATH=/usr/bin:', f'PATH={tools}:/usr/bin:'.encode())
+                       .replace(b'/usr/bin/gh', os.fsencode(stock)))
         stock.write_text('''#!/bin/sh
 test "$GH_TOKEN" = placeholder && test "$1" = 'a b' && git --version >/dev/null && exit 42
 exit 1
 ''')
         stock.chmod(0o700)
         self.assertEqual(subprocess.run([gh, 'a b'], env=env, timeout=5).returncode, 42)
+        if real_gh := os.environ.get('MICROVM_TEST_GH'):
+            stock.unlink()
+            stock.symlink_to(real_gh)
+            output = subprocess.check_output([gh, '--version'], env=env, timeout=5)
+            self.assertIn(b'gh version', output)

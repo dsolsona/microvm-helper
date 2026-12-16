@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shlex
 import signal
 import socket
@@ -14,6 +15,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 PORTS = {'http': 3128, 'github': 3134}
@@ -139,6 +141,7 @@ class Tunnel:
     def __init__(self, state):
         self.state = state
         self.path = state / CONTROL
+        self.pidfile = state / 'proxy.pid'
         self.env = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
         self.ssh = [SSH, '-F', 'ssh_config', '-S', CONTROL, '-o', 'IdentityAgent=none',
                     '-o', 'ForwardAgent=no', '-o', 'ConnectTimeout=5']
@@ -146,6 +149,37 @@ class Tunnel:
     def command(self, *args, data=b'', timeout=10):
         return subprocess.run([*self.ssh, *args], cwd=self.state, env=self.env, input=data, timeout=timeout,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def owned(self, pid):
+        proc = Path('/proc') / str(pid)
+        argv = (proc / 'cmdline').read_bytes().split(b'\0')
+        if (argv[:len(self.ssh) + 1] == list(map(os.fsencode, [*self.ssh, '-MN'])) and
+                (proc / 'exe').samefile(SSH) and (proc / 'cwd').samefile(self.state)):
+            return argv
+        return None
+
+    def orphan(self):
+        # Losing the control pathname does not release sshd's reverse forwards.
+        # Pin the process before checking its identity to avoid PID reuse races.
+        if self.pidfile.is_symlink():
+            raise ValueError('unsafe proxy PID file')
+        if not self.pidfile.exists():
+            return
+        require(self.pidfile.is_file(), 'unsafe proxy PID file')
+        pid = int(self.pidfile.read_text())
+        try:
+            fd = os.pidfd_open(pid)
+            try:
+                if self.owned(pid):
+                    signal.pidfd_send_signal(fd, signal.SIGTERM)
+                    require(select.select([fd], [], [], 5)[0], 'orphaned proxy SSH did not exit')
+                    if hasattr(self, 'process'):
+                        self.process.wait(timeout=5)
+            finally:
+                os.close(fd)
+        except (ProcessLookupError, FileNotFoundError):
+            pass
+        self.pidfile.unlink()
 
     def master(self, cleanup=False):
         try:
@@ -167,24 +201,24 @@ class Tunnel:
                     self.path.unlink()
                 return None
             pid, uid, _ = struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
-            proc = Path('/proc') / str(pid)
-            argv = (proc / 'cmdline').read_bytes().split(b'\0')
-            require(uid == os.getuid() and (proc / 'exe').samefile(SSH) and
-                    (proc / 'cwd').samefile(self.state) and
-                    argv[:len(self.ssh)] == list(map(os.fsencode, self.ssh)),
-                    'unrecognized proxy socket owner')
+            argv = self.owned(pid)
+            require(uid == os.getuid() and argv, 'unrecognized proxy socket owner')
         return argv
 
     def stop(self):
-        if self.master(cleanup=True):
-            require(self.command('-O', 'exit', 'root').returncode == 0, 'cannot stop proxy SSH')
-            if hasattr(self, 'process'):
-                self.process.wait(timeout=5)
-            for _ in range(50):
-                if not self.path.exists():
-                    return
-                time.sleep(.04)
-            raise ValueError('proxy SSH did not exit')
+        if not self.master(cleanup=True):
+            self.orphan()
+            return
+        if self.command('-O', 'exit', 'root').returncode:
+            raise ValueError('cannot stop proxy SSH')
+        if hasattr(self, 'process'):
+            self.process.wait(timeout=5)
+        for _ in range(50):
+            if not self.path.exists():
+                self.pidfile.unlink(missing_ok=True)
+                return
+            time.sleep(.04)
+        raise ValueError('proxy SSH did not exit')
 
     def arguments(self, targets):
         args = [*self.ssh, '-MN', '-o', 'ExitOnForwardFailure=yes',
@@ -206,12 +240,14 @@ class Tunnel:
     def ensure(self, targets):
         args = self.arguments(targets)
         current = self.master(cleanup=True)
+        if current == [*map(os.fsencode, args), b'']:
+            digest = self.inspect(targets)
+            if digest is not None:
+                return digest
         if current:
-            if current == [*map(os.fsencode, args), b'']:
-                digest = self.inspect(targets)
-                if digest is not None:
-                    return digest
             self.stop()
+        else:
+            self.orphan()
         marker = self.state / 'proxy-starting'
         if not marker.exists():
             marker.touch(exist_ok=False)
@@ -219,6 +255,9 @@ class Tunnel:
             args, cwd=self.state, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         try:
+            with tempfile.NamedTemporaryFile(dir=self.state, delete=False) as pidfile:
+                pidfile.write(str(process.pid).encode())
+            os.replace(pidfile.name, self.pidfile)
             for _ in range(150):
                 if process.poll() is not None:
                     break
@@ -236,6 +275,7 @@ class Tunnel:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
+            self.pidfile.unlink(missing_ok=True)
             raise
 
     def install(self, binary, targets, files, digest):
@@ -294,5 +334,7 @@ if __name__ == '__main__':
         signal.signal(sig, lambda *_: sys.exit(1))
     try:
         main(sys.argv[1], Path(sys.argv[2]))
+    except subprocess.TimeoutExpired:
+        sys.exit('microvm: agent-proxy: timed out checking the worker SSH connection')
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(f'microvm: agent-proxy: {error}')

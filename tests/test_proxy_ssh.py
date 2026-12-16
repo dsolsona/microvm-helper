@@ -113,6 +113,10 @@ class SSHTests(unittest.TestCase):
                 first.wait(timeout=3)
                 tunnel.ensure(targets)
                 self.assertIsNot(first, tunnel.process)
+                orphan = tunnel.process
+                tunnel.path.unlink()
+                tunnel.ensure(targets)
+                self.assertIsNotNone(orphan.poll())
                 workers.append((tunnel, guest))
             workers[0][0].stop()
             self.assertIsNotNone(workers[1][0].inspect(targets))

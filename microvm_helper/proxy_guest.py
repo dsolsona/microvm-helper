@@ -77,8 +77,11 @@ def write(path, data, mode, uid=0, managed=False):
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_nlink != 1:
             sys.exit(1)
-        if managed and path.read_bytes() != data:
-            sys.exit(1)
+        if managed:
+            if path.read_bytes() != data:
+                sys.exit(1)
+            if stat.S_IMODE(info.st_mode) == mode:
+                return
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
         try:
             out.write(data)
@@ -99,6 +102,7 @@ END {{exit !ok}}' {ROOT}/listener /proc/net/tcp || {{
     echo "GitHub forward unavailable, reconnect the worker" >&2
     exit 1
 }}
+test -x /usr/bin/{tool} || {{ echo "Missing stock {tool}" >&2; exit 1; }}
 unset AP_PROXY AP_CA AP_CONFIG AP_CLOUD_PASSWORD
 export AP_CLIENT_DIR={CLIENT} PATH=/usr/bin:/bin:$PATH
 exec {ROOT}/ap {tool} "$@"
@@ -120,8 +124,8 @@ export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
         write(ROOT / 'listener', f'0100007F:{port:04X} {sockets[port]}\n'.encode(), 0o644)
         if binary:
             write(ROOT / 'ap', binary, 0o755)
-        for name, value in files.items():
-            write(CLIENT / name, value.encode(), 0o600, user.pw_uid)
+        for name in ('github.addr', 'github.pem', 'github.password'):
+            write(CLIENT / name, files[name].encode(), 0o600, user.pw_uid)
         for tool in ('git', 'gh'):
             subprocess.run([ROOT / 'ap', tool, '--version'], user=user.pw_uid,
                            group=user.pw_gid, extra_groups=[], check=True,
@@ -136,7 +140,7 @@ if __name__ == '__main__':
         listeners(ports)
         probe(ports)
         binary = ROOT / 'ap'
-        if 'github' in ports and binary.is_file() and binary.resolve() == binary:
+        if 'github' in ports and binary.resolve() == binary and binary.is_file():
             print(hashlib.sha256(binary.read_bytes()).hexdigest())
     else:
         data = json.loads(sys.stdin.buffer.readline())

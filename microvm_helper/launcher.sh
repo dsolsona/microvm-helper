@@ -421,7 +421,7 @@ start() {
 }
 
 stop() {
-    if [[ -S $state/proxy.sock ]]; then proxy_command stop; fi
+    if [[ -f $state/proxy-worker ]]; then proxy_command stop; fi
     if running; then
         # On x86, reboot=k exits the VMM after orderly shutdown; poweroff cannot exit it.
         # Talk directly to PID 1; minimal images need not run D-Bus/logind.
@@ -928,6 +928,9 @@ GUEST
 printf "Retained Docker cache volumes:\n"; docker volume ls'
     fi
     if (( github_auth || proxy_github )); then ensure_github_cli; fi
+    if (( proxy_github )); then
+        ssh_guest root 'test -x /usr/bin/git && test -x /usr/bin/gh' || fail 'proxy GitHub requires stock /usr/bin/git and /usr/bin/gh'
+    fi
     if (( tern )); then install_tern_runtime; fi
     local image fingerprint
     fingerprint=$(dependency_fingerprint host)
@@ -1105,8 +1108,8 @@ GUEST
 collect_one() {
     local checkout=$1 label=$2 results=$3
     local stock_path=
-    if (( proxy_github )); then stock_path='PATH=/usr/bin:/bin'; fi
-    ssh_guest dev "env $stock_path MICROVM_SOURCE=$checkout MICROVM_EXPORT=/home/dev/.codex/microvm-export/$label bash -s" <<'GUEST'
+    if (( proxy_github )); then stock_path='PATH=/usr/bin:/bin '; fi
+    ssh_guest dev "env ${stock_path}MICROVM_SOURCE=$checkout MICROVM_EXPORT=/home/dev/.codex/microvm-export/$label bash -s" <<'GUEST'
 set -euo pipefail
 mkdir -p "$MICROVM_EXPORT"
 cd "$MICROVM_SOURCE/.worktrees/codex"
@@ -1195,7 +1198,7 @@ main() {
     repo=$source
     if [[ $action == status ]]; then
         if running; then printf '%s: Guest running.\n' "$name"; else printf '%s: Guest stopped.\n' "$name"; fi
-        if [[ -f $state/profile.json ]]; then proxy_command status; fi
+        if [[ -f $state/proxy-worker && -f $state/profile.json ]]; then proxy_command status; fi
         return
     fi
     if (( auto_name == 0 )) && [[ $action != check ]]; then
@@ -1208,7 +1211,8 @@ main() {
         settings=$("$python" "$lib/config.py" shell) || return 1
         eval "$settings"
     fi
-    if (( proxy_http || proxy_github )) && [[ $action =~ ^(run|setup|start|ssh|codex)$ && ! -f $state/seed ]]; then
+    if (( proxy_http || proxy_github )) && [[ $action =~ ^(run|setup|start|ssh|codex)$ ]]; then
+        [[ ! -f $state/seed ]] || fail 'this is a base seed without gateway access, use a fresh worker NAME'
         (( name_given )) || fail 'agent-proxy requires an explicit worker NAME'
         local modes=
         if (( proxy_http )); then modes=http; fi
@@ -1253,6 +1257,9 @@ Run: $base_command"
     chmod 700 "$state"
     exec 9> "$state/lock"
     flock -n 9 || fail 'another launcher command is running'
+    if [[ $action != base && -f $state/profile.json && $(cat "$state/profile.json") != "$MICROVM_PROFILE" ]]; then
+        fail 'worker profile changed while acquiring the lock, retry the command'
+    fi
     if [[ $action != delete ]]; then
         trap 'worker_exit_status=$?
 if (( proxy_pending )) && [[ -f $state/proxy-starting ]]; then
