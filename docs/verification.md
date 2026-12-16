@@ -104,8 +104,8 @@ base directories are retained; build a shared generation to adopt the new layout
 
 On 2026-12-16 the guest baseline lacked uv. With uv 0.13.16 in a temporary
 directory the baseline passed 58 tests including four reflink skips. The
-integration run of `make check` completed 68 tests in 18.693 seconds, with
-64 passing and the same four skips for unsupported filesystem reflinks.
+integration run of `make check` completed 69 tests in 18.024 seconds, with
+65 passing and the same four skips for unsupported filesystem reflinks.
 Shell syntax and Tern checks passed. `git diff --check` passed.
 
 To include the opt-in tests, use a disposable Linux guest with OpenSSH
@@ -130,6 +130,13 @@ sending a password. Two concurrent SSH masters exercised forwarding, lock
 release, conflict handling, interruption, missing and stale sockets, repair
 and cleanup. Launcher fixtures covered setup failure, saved settings, hook
 environment and both Codex runner paths.
+
+A separate dual-mode loopback smoke test redirected the installer to private
+temporary paths with disposable listeners, a test password and an offline
+certificate placeholder. It caught an invalid directory ownership call.
+After the fix, both transfers passed, the second reused the binary, client
+files had mode 0600 and Git and gh versions ran through the wrappers. The
+suite now checks installation, refresh and symlink refusal directly.
 
 No Firecracker boot, host networking changes, personal logins, keyring,
 live GitHub App, provider traffic or real Codex session were used. See the

@@ -227,6 +227,47 @@ open_shell() { echo shell; }
         (self.root / 'listener').write_text(f'0100007F:{port:04X} {os.fstat(sock.fileno()).st_ino}\n')
         return sock
 
+    def test_guest_install_and_refresh(self):
+        listener = self.listen()
+        port = listener.getsockname()[1]
+        client = self.root / 'runtime'
+        tools = self.root / 'tools'
+        tools.mkdir()
+        managed = self.root / 'managed'
+        files = {'github.addr': f'127.0.0.1:{port}', 'github.pem': 'public',
+                 'github.password': 'ab' * 32}
+        # Use the test uid for root-owned paths. Exercise the actual directory
+        # creation, chown, atomic replacement and credential refresh operations.
+        directory, write = proxy_guest.directory, proxy_guest.write
+
+        def mkdir(path, uid=0, mode=0o755):
+            directory(path, os.getuid(), mode)
+
+        def save(path, data, mode, uid=0, managed=False):
+            write(path, data, mode, os.getuid(), managed)
+
+        with patch.multiple(proxy_guest, ROOT=managed, CLIENT=client, BIN=tools,
+                            directory=mkdir, write=save), \
+                patch.object(proxy_guest, 'listeners', return_value={port: os.fstat(listener.fileno()).st_ino}), \
+                patch.object(proxy_guest.pwd, 'getpwnam', return_value=proxy_guest.pwd.getpwuid(os.getuid())), \
+                patch.object(subprocess, 'run') as run:
+            proxy_guest.install({'github': port}, files, b'fixture')
+            files['github.password'] = 'cd' * 32
+            proxy_guest.install({'github': port}, files, b'')
+            self.assertEqual(run.call_count, 4)
+            self.assertEqual((managed / 'ap').read_bytes(), b'fixture')
+            self.assertEqual({p.name for p in tools.iterdir()}, {'git', 'gh'})
+            self.assertEqual(client.stat().st_mode & 0o777, 0o700)
+            self.assertEqual({p.name for p in client.iterdir()}, set(files))
+            for name, contents in files.items():
+                self.assertEqual((client / name).read_text(), contents)
+                self.assertEqual((client / name).stat().st_mode & 0o777, 0o600)
+            (client / 'github.password').unlink()
+            (client / 'github.password').symlink_to(managed / 'ap')
+            with self.assertRaises(SystemExit):
+                proxy_guest.install({'github': port}, files, b'')
+            self.assertEqual((managed / 'ap').read_bytes(), b'fixture')
+
     def test_wrapper_arguments_signals_and_environment(self):
         listener = self.listen()
         with patch.object(proxy_guest, 'ROOT', self.root):

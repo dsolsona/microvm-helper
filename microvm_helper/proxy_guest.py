@@ -63,7 +63,7 @@ def directory(path, uid=0, mode=0o755):
     if not path.exists():
         path.mkdir(mode=mode)
         path.chmod(mode)
-        path.chown(uid, -1)
+        os.chown(path, uid, -1, follow_symlinks=False)
     info = path.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022:
         sys.exit(1)
