@@ -86,13 +86,21 @@ setup''', root)
             (image / 'dependencies.sha256').write_text(key + '\n')
             (pool / 'base-image').symlink_to(image)
             for repo in repos:
-                result = shell('''select_instance "$1"
+                attempt = '''select_instance "$1"
 mkdir -p "$state"
 reserve_network
 VM_CPUS=2 VM_MEMORY_MIB=4096
 select_base
+auth_status=$2
+sudo() { [[ $1 == -v ]] || exit 98; return "$auth_status"; }
 edit_image() { cp "$state/id_ed25519.pub" "$state/guest-host-key.pub"; }
-clone_image''', root, config.load(repo), repo.name)
+clone_image'''
+                worker = root / 'state/instances' / repo.name
+                denied = shell(attempt, root, config.load(repo), repo.name, '23')
+                self.assertEqual(denied.returncode, 23, denied.stderr)
+                self.assertFalse((worker / 'id_ed25519').exists())
+                self.assertFalse((worker / 'jailer').exists())
+                result = shell(attempt, root, config.load(repo), repo.name, '0')
                 if result.returncode and 'CoW clone failed' in result.stderr:
                     self.skipTest('filesystem has no reflinks; verified explicit clone refusal')
                 self.assertEqual(result.returncode, 0, result.stderr)

@@ -699,6 +699,8 @@ clone_image() {
     fi
     [[ ! -e $jail/rootfs.ext4 && ! -e $state/id_ed25519 ]] \
         || fail 'partial image/key already exists; inspect it before retrying (nothing overwritten)'
+    # A failed sudo prompt must leave the worker safe to retry by name.
+    sudo -v
     mkdir -p "$jail" "$state/bin"
     # Fail instead of silently doing a slow full copy on a filesystem without reflinks.
     cp --reflink=always -- "$image/rootfs.ext4" "$jail/rootfs.ext4" \
