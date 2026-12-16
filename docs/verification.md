@@ -102,11 +102,12 @@ base directories are retained; build a shared generation to adopt the new layout
 
 ## Optional agent-proxy integration
 
-On 2026-12-16 the guest baseline lacked uv. With uv 0.13.16 in a temporary
-directory the baseline passed 58 tests including four reflink skips. The
-integration run of `make check` completed 69 tests in 18.024 seconds, with
-65 passing and the same four skips for unsupported filesystem reflinks.
-Shell syntax and Tern checks passed. `git diff --check` passed.
+Reviewed the full branch from `4eea017` on 2026-12-16 in the development VM.
+With uv 0.13.16 on a temporary PATH, the default `make check` ran 72 tests
+in 15.052 seconds, with 66 passing and six skipped. With both opt-in tests
+enabled, 68 passed and four skipped in 19.161 seconds. All four remaining
+skips require reflinks unavailable on this filesystem. Both runs passed
+shell syntax and Tern checks. `git diff --check 4eea017` passed.
 
 To include the opt-in tests, use a disposable Linux guest with OpenSSH
 server, noninteractive guest sudo, OpenSSL, uv and independent temporary
@@ -119,24 +120,37 @@ MICROVM_TEST_SSHD=1 MICROVM_TEST_AP=/absolute/path/to/ap \
   MICROVM_TEST_GH=/absolute/path/to/gh make check
 ```
 
-The test ap was built outside the reference checkout from agent-proxy
-`a7911a6` with `CGO_ENABLED=0 go build -mod=readonly -o /tmp/mvm-ap ./cmd/ap`.
-Ubuntu gh 2.45.0 was extracted to a temporary directory. Checks included
-the real managed HTTP daemon in an isolated HOME and XDG directory, local
-Git init, commit and status through ap, gh version and a stand-in gh that
-calls Git. A disposable CONNECT/TLS server tested the GitHub probe with
-process ownership mocked. A separate listener test verified refusal before
+The review rebuilt the client from agent-proxy `a7911a6` in a private
+temporary directory. The reference checkout stayed clean.
+
+```sh
+work=$(mktemp -d)
+CGO_ENABLED=0 GOPROXY=off go build -mod=readonly -o "$work/ap" ./cmd/ap
+```
+
+Ubuntu gh 2.45.0 was extracted to a temporary directory. Tests used the real managed
+HTTP daemon with isolated HOME and XDG paths. They exercised stock Git
+through the wrapper for init, commit, status, an alternate index and a
+local clone. The real ap client ran Git remote URL resolution without a
+network request, gh version and a stand-in gh that calls Git.
+A disposable CONNECT/TLS server tested the GitHub probe with process
+ownership mocked. A separate listener test verified refusal before
 sending a password. Two concurrent SSH masters exercised forwarding, lock
 release, conflict handling, interruption, missing and stale sockets, repair
-and cleanup. Launcher fixtures covered setup failure, saved settings, hook
-environment and both Codex runner paths.
+and cleanup. Three additional SSH runs passed without leftover fixture
+processes. Invalidating `known_hosts` forced a fresh SSH check.
+Removing the control socket prevented a fallback SSH command. Launcher
+fixtures covered approval, missing profiles, partial workers, seed selection,
+setup failure and the hook environment. Both Codex runner paths executed
+a fake Codex command with isolated environment variables and stubbed launchers.
 
 A separate dual-mode loopback smoke test redirected the installer to private
 temporary paths with disposable listeners, a test password and an offline
-certificate placeholder. It caught an invalid directory ownership call.
-After the fix, both transfers passed, the second reused the binary, client
-files had mode 0600 and Git and gh versions ran through the wrappers. The
-suite now checks installation, refresh and symlink refusal directly.
+certificate placeholder. Both installation passes succeeded. The second
+reused the binary, client files had mode 0600 and Git and gh version checks
+ran through the wrappers. A private tmux server ran a shell that sourced
+the generated profile script and checked the variables and both clients.
+This fixture used temporary tool paths and did not boot the Ubuntu image.
 
 No Firecracker boot, host networking changes, personal logins, keyring,
 live GitHub App, provider traffic or real Codex session were used. See the

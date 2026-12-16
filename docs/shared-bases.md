@@ -13,7 +13,7 @@ after being moved to another directory.
 Only these settings select the base.
 
 - Apt package names, normalized as a set, and optional Docker/Codex/Tern runtimes.
-- Optional GitHub CLI installation (`github_auth` also installs `gh`).
+- Optional GitHub CLI installation (either `github_auth` or `agent_proxy.github`).
 - Effective disk capacity, including a `VM_DISK_GIB` override.
 
 Repository files, lockfiles, Git history, hook contents and helper recipe updates

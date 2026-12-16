@@ -25,13 +25,21 @@ host defaults are configured.
 
 GitHub uses the separate guest endpoint `127.0.0.1:3134`. The worker installs
 wrappers in `/usr/local/bin` for interactive and noninteractive commands.
-They exec the provisioned `ap git` and `ap gh` with stock tools first on PATH,
-including for subprocesses. The client isolates its environment and uses
-its own proxy, HTTPS-only Git transport, certificate, cache and Git settings.
-Use HTTPS GitHub remotes. Local Git history, commits and worktrees remain
-local. Do not depend on global Git settings, SSH remotes, arbitrary transports
-or an existing gh login. Absolute paths, custom PATHs and other clients can
-bypass the wrappers. Keep Codex sign-in a [separate decision](security.md).
+Git transport commands such as fetch, pull and push, and all gh commands,
+exec the provisioned `ap git` or `ap gh` with stock tools first on PATH.
+Before launching ap, the wrapper checks the configured address and the
+socket inode recorded for the SSH listener. The client isolates its
+environment and uses its own proxy, HTTPS-only Git transport, certificate,
+cache and Git settings. Use HTTPS GitHub remotes.
+
+Common local Git commands such as add, status, commit and worktree run
+stock Git directly. This preserves an alternate index and keeps the CONNECT
+password out of local hooks. These commands allow only file transport, so
+implicit network fetches can fail. For local clones, pass an explicit path
+such as `git clone ./source`. Other forms and unknown commands go through
+ap, which drops most Git environment variables and ignores global and system
+Git config. Do not depend on SSH remotes or an existing gh login. Absolute
+paths, custom PATHs and other clients can bypass the wrappers. Keep Codex sign-in a [separate decision](security.md).
 
 ## Prepare the host
 
@@ -70,6 +78,9 @@ doesn't change the definition. No proxy configuration, wrappers, credentials
 or forwards are installed during a base build. Use a fresh worker name for
 any mode change, including migration from a worker that received a login.
 Existing workers keep their saved profile. Retire old credentials separately.
+HTTP alone does not disable the separate `github_auth` login transfer.
+Keep managed files outside every source checkout. Ordinary snapshot and
+Git history rules still apply to sources used for base builds and workers.
 
 ## Approve a named worker
 
@@ -100,8 +111,11 @@ probes the selected services and checks the SSH server owns the guest listeners.
 The GitHub check uses a local authenticated CONNECT and verifies the provisioned
 TLS certificate. Health checks can generate denied or incomplete requests in
 the audit log. They do not contact GitHub. `status` reports current gateway and
-tunnel health without booting a VM. This cannot guarantee subsequent requests
-or continuously authenticate a port. Protect both loopback environments. Stop
+tunnel health without booting a VM. It does not verify the installed wrappers
+or provider grants. Reuse requires the same worker SSH configuration and
+pinned host keys. A lost control socket never allows a provisioning command
+to open a fallback SSH session. These checks cannot guarantee subsequent
+requests or continuously authenticate a port. Protect both loopback environments. Stop
 workers before replacing or restarting a gateway, since another local process
 could take a freed port and receive traffic or a CONNECT password.
 
@@ -116,7 +130,8 @@ could take a freed port and receive traffic or a CONNECT password.
 - Without the gateway you can still use `list`, `status`, `stop`, `delete` and
   [collect](results.md). Collection uses local stock Git. A failed initial
   setup retains its disk. Restore the gateway and repeat the approved setup
-  to finish. Never seal a proxy worker as a seed.
+  to finish before using `start`. Restore a missing saved profile from trusted
+  state or use a new worker name. Never seal a proxy worker as a seed.
 
 ## Host smoke test
 
