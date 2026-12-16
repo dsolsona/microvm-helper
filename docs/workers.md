@@ -1,5 +1,7 @@
 # Running and reconnecting to workers
 
+[Proxy workers](agent-proxy.md) require an explicit name and host approval
+for setup, starting and reconnecting. For ordinary profiles,
 `base`, `setup` and `run` print a random name when omitted, such as `fuzzy-tiger`.
 For a predictable name, run `microvm run worker-one`. Other worker actions
 require a name. `microvm setup NAME` prepares without opening a terminal.

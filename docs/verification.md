@@ -99,3 +99,38 @@ using reflink-capable test storage; there are no skips in that run.
 Existing `disk_gib = 80` configuration entries remain explicit settings. Change
 those entries to 20 before building a new 20 GiB definition. Old per-repository
 base directories are retained; build a shared generation to adopt the new layout.
+
+## Optional agent-proxy integration
+
+On 2026-12-16 the guest baseline lacked uv. With uv 0.13.16 in a temporary
+directory the baseline passed 58 tests including four reflink skips. The
+integration run of `make check` completed 68 tests in 18.693 seconds, with
+64 passing and the same four skips for unsupported filesystem reflinks.
+Shell syntax and Tern checks passed. `git diff --check` passed.
+
+To include the opt-in tests, use a disposable Linux guest with OpenSSH
+server, noninteractive guest sudo, OpenSSL, uv and independent temporary
+binaries. The SSH test starts loopback sshd with generated host and client
+keys and a temporary authorized keys file. Do not run this opt-in test on
+a production host.
+
+```sh
+MICROVM_TEST_SSHD=1 MICROVM_TEST_AP=/absolute/path/to/ap \
+  MICROVM_TEST_GH=/absolute/path/to/gh make check
+```
+
+The test ap was built outside the reference checkout from agent-proxy
+`a7911a6` with `CGO_ENABLED=0 go build -mod=readonly -o /tmp/mvm-ap ./cmd/ap`.
+Ubuntu gh 2.45.0 was extracted to a temporary directory. Checks included
+the real managed HTTP daemon in an isolated HOME and XDG directory, local
+Git init, commit and status through ap, gh version and a stand-in gh that
+calls Git. A disposable CONNECT/TLS server tested the GitHub probe with
+process ownership mocked. A separate listener test verified refusal before
+sending a password. Two concurrent SSH masters exercised forwarding, lock
+release, conflict handling, interruption, missing and stale sockets, repair
+and cleanup. Launcher fixtures covered setup failure, saved settings, hook
+environment and both Codex runner paths.
+
+No Firecracker boot, host networking changes, personal logins, keyring,
+live GitHub App, provider traffic or real Codex session were used. See the
+[host smoke test](agent-proxy.md#host-smoke-test) for the remaining VM check.

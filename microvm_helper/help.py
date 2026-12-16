@@ -56,6 +56,8 @@ COMMANDS = {
         '''Requires a matching base: run microvm base first. Clones its disk, copies
         this checkout (including dirty, non-ignored files), transfers optional
         logins and runs hooks.setup. Generates a worker name if NAME is omitted.
+        Agent-proxy requires a name and host approval, for example
+        MICROVM_AGENT_PROXY=api:http microvm setup api.
         An existing prepared worker keeps its files and settings.
         Next: microvm ssh NAME, or microvm codex NAME when Codex is enabled.''',
         'microvm setup worker-one\nmicrovm ssh worker-one'),
@@ -67,6 +69,8 @@ COMMANDS = {
         the base command to run. A new worker gets an
         independent disk and a snapshot of this checkout, including dirty files.
         Generates a worker name if NAME is omitted; prints it for later commands.
+        Agent-proxy requires a name and host approval, for example
+        MICROVM_AGENT_PROXY=api:http,github microvm run api.
         Prints the name before preparation and the running state before attaching,
         with commands to reconnect and stop the worker.
 
@@ -98,6 +102,7 @@ COMMANDS = {
         'Report whether a named worker is running.',
         'NAME',
         '''Does not boot the worker or require its original repository.
+        Checks gateway and SSH tunnel health for agent-proxy workers.
         Find worker names with microvm list.''',
         'microvm status worker-one'),
     'start': (
