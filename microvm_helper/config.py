@@ -181,6 +181,8 @@ def main():
     action = sys.argv[1]
     if action == 'shell':
         print(shell(profile))
+    elif action == 'proxy-enabled':
+        print(int(any(profile.get('agent_proxy', {}).values())))
     elif action == 'fingerprint':
         print(fingerprint(profile))
     elif action == 'legacy-base':

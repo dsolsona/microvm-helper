@@ -147,7 +147,10 @@ class Tunnel:
                     '-o', 'ForwardAgent=no', '-o', 'ConnectTimeout=5']
 
     def command(self, *args, data=b'', timeout=10):
-        return subprocess.run([*self.ssh, *args], cwd=self.state, env=self.env, input=data, timeout=timeout,
+        # A missing mux socket normally makes ssh open a second connection.
+        # Only the checked master may carry probes or provisioning stdin.
+        return subprocess.run([*self.ssh, '-o', 'ProxyCommand=/usr/bin/false', *args],
+                              cwd=self.state, env=self.env, input=data, timeout=timeout,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def owned(self, pid):
@@ -166,7 +169,9 @@ class Tunnel:
         if not self.pidfile.exists():
             return
         require(self.pidfile.is_file(), 'unsafe proxy PID file')
-        pid = int(self.pidfile.read_text())
+        record = self.pidfile.read_text().split()
+        require(record and record[0].isdecimal(), 'invalid proxy PID file')
+        pid = int(record[0])
         try:
             fd = os.pidfd_open(pid)
             try:
@@ -180,6 +185,23 @@ class Tunnel:
         except (ProcessLookupError, FileNotFoundError):
             pass
         self.pidfile.unlink()
+
+    def identity(self):
+        # OpenSSH does not re-read known_hosts when multiplexing a session.
+        digest = hashlib.sha256()
+        for name in ('ssh_config', 'known_hosts'):
+            path = self.state / name
+            require(not path.is_symlink() and path.is_file(), f'unsafe worker {name}')
+            digest.update(hashlib.sha256(path.read_bytes()).digest())
+        return digest.hexdigest()
+
+    def matches(self, targets):
+        master = self.master()
+        if not master or master[1] != [*map(os.fsencode, self.arguments(targets)), b'']:
+            return False
+        require(not self.pidfile.is_symlink(), 'unsafe proxy PID file')
+        return self.pidfile.is_file() and self.pidfile.read_text().split() == [
+            str(master[0]), self.identity()]
 
     def master(self, cleanup=False):
         try:
@@ -203,7 +225,7 @@ class Tunnel:
             pid, uid, _ = struct.unpack('3i', sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             argv = self.owned(pid)
             require(uid == os.getuid() and argv, 'unrecognized proxy socket owner')
-        return argv
+        return pid, argv
 
     def stop(self):
         if not self.master(cleanup=True):
@@ -239,15 +261,12 @@ class Tunnel:
 
     def ensure(self, targets):
         args = self.arguments(targets)
-        current = self.master(cleanup=True)
-        if current == [*map(os.fsencode, args), b'']:
+        if self.matches(targets):
             digest = self.inspect(targets)
             if digest is not None:
                 return digest
-        if current:
-            self.stop()
-        else:
-            self.orphan()
+        self.stop()
+        identity = self.identity()
         marker = self.state / 'proxy-starting'
         if not marker.exists():
             marker.touch(exist_ok=False)
@@ -256,12 +275,12 @@ class Tunnel:
             stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True)
         try:
             with tempfile.NamedTemporaryFile(dir=self.state, delete=False) as pidfile:
-                pidfile.write(str(process.pid).encode())
+                pidfile.write(f'{process.pid} {identity}\n'.encode())
             os.replace(pidfile.name, self.pidfile)
             for _ in range(150):
                 if process.poll() is not None:
                     break
-                if self.path.exists() and self.master():
+                if self.path.exists() and self.matches(targets):
                     digest = self.inspect(targets)
                     if digest is not None:
                         return digest
@@ -289,6 +308,7 @@ class Tunnel:
         ports = {mode: PORTS[mode] for mode in targets}
         header = json.dumps(dict(ports=ports, files=files)).encode()
         command = 'python3 -I -c ' + shlex.quote(GUEST.read_text()) + ' install'
+        require(self.matches(targets), 'worker SSH identity changed before proxy installation')
         result = self.command('root', command, data=header + b'\n' + payload, timeout=60)
         require(not result.returncode, 'guest proxy installation failed, check stock tools, paths and ap compatibility')
 
@@ -301,12 +321,13 @@ def main(action, state):
     proxy = json.loads((state / 'profile.json').read_text()).get('agent_proxy', {})
     modes = [mode for mode in PORTS if proxy.get(mode)]
     if not modes or (state / 'seed').exists():
+        require(action == 'status', 'saved worker is not enabled for proxy access')
         return
     label = ','.join(modes)
     if action == 'status':
         try:
             binary, targets, files = client(modes)
-            if tunnel.master() == [*map(os.fsencode, tunnel.arguments(targets)), b'']:
+            if tunnel.matches(targets):
                 gateway(binary, targets, files)
                 if tunnel.inspect(targets) is not None:
                     print(f'agent-proxy ({label}) healthy')

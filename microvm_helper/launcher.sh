@@ -394,6 +394,7 @@ connect_proxy() {
 start() {
     [[ -f $jail/vm.json ]] || fail 'run setup first'
     if ! running; then
+        proxy_ready=0
         sudo -v
         network_down
         # Jailer recreates its device nodes on every launch and rejects existing ones.
@@ -421,7 +422,10 @@ start() {
 }
 
 stop() {
-    if [[ -f $state/proxy-worker ]]; then proxy_command stop; fi
+    if [[ -f $state/proxy-worker ]] ||
+            { (( proxy_http || proxy_github )) && [[ ! -f $state/seed ]]; }; then
+        proxy_command stop
+    fi
     if running; then
         # On x86, reboot=k exits the VMM after orderly shutdown; poweroff cannot exit it.
         # Talk directly to PID 1; minimal images need not run D-Bus/logind.
@@ -1214,6 +1218,7 @@ main() {
     if (( proxy_http || proxy_github )) && [[ $action =~ ^(run|setup|start|ssh|codex)$ ]]; then
         [[ ! -f $state/seed ]] || fail 'this is a base seed without gateway access, use a fresh worker NAME'
         (( name_given )) || fail 'agent-proxy requires an explicit worker NAME'
+        [[ $action != start || -f $state/ready ]] || fail "finish microvm setup $name before starting this proxy worker"
         local modes=
         if (( proxy_http )); then modes=http; fi
         if (( proxy_github )); then modes=${modes:+http,}github; fi
@@ -1260,6 +1265,17 @@ Run: $base_command"
     if [[ $action != base && -f $state/profile.json && $(cat "$state/profile.json") != "$MICROVM_PROFILE" ]]; then
         fail 'worker profile changed while acquiring the lock, retry the command'
     fi
+    # A lost profile is not permission to adopt an existing disk into a
+    # different project or silently drop an approved worker's saved modes.
+    if [[ $action =~ ^(setup|run|start|ssh|codex)$ ]]; then
+        if [[ -e $state/proxy-worker ]] && ! (( proxy_http || proxy_github )); then
+            fail 'proxy worker profile missing or inconsistent, restore it or use a fresh NAME'
+        fi
+        if (( proxy_http || proxy_github )) && [[ ! -f $state/profile.json &&
+                ( -e $state/ready || -e $state/image-prepared || -e $state/ssh_config || -d $jail ) ]]; then
+            fail 'cannot share a gateway with an existing worker without its saved profile'
+        fi
+    fi
     if [[ $action != delete ]]; then
         trap 'worker_exit_status=$?
 if (( proxy_pending )) && [[ -f $state/proxy-starting ]]; then
@@ -1271,10 +1287,17 @@ fi' EXIT
     fi
     if [[ $action == setup || $action == run || $action == base ]]; then
         if [[ $action == base ]]; then
-            [[ ! -e $state/proxy-worker ]] || fail 'cannot seal a proxy worker as a base, use a fresh seed'
-            if (( proxy_http || proxy_github )); then touch "$state/seed"; fi
-        elif (( proxy_http || proxy_github )) && [[ ! -f $state/seed ]]; then
-            touch "$state/proxy-worker"
+            [[ ! -e $state/proxy-worker && ! -e $state/proxy.pid && ! -S $state/proxy.sock ]] ||
+                fail 'cannot seal a proxy worker as a base, use a fresh seed'
+            if [[ -f $state/profile.json && ! -f $state/seed ]]; then
+                local saved_proxy
+                saved_proxy=$("$python" -I "$lib/config.py" proxy-enabled "$state/profile.json")
+                (( !saved_proxy )) || fail 'cannot seal a proxy worker as a base, use a fresh seed'
+            elif (( proxy_http || proxy_github )) && [[ ! -e $state/seed ]]; then
+                ( set -C; : > "$state/seed" )
+            fi
+        elif (( proxy_http || proxy_github )) && [[ ! -e $state/proxy-worker ]]; then
+            ( set -C; : > "$state/proxy-worker" )
         fi
         if [[ ! -f $state/profile.json ]]; then
             printf '%s\n' "$MICROVM_PROFILE" > "$state/profile.json"

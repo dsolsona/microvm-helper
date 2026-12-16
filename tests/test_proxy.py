@@ -142,7 +142,14 @@ launch_agent
 ''', self.root, settings)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('setup-ok', result.stdout)
-            self.assertIn(f'. {env}', (self.root / '.codex/microvm-run').read_text())
+            runner = self.root / '.codex/microvm-run'
+            fake = self.root / 'codex'
+            fake.write_text('#!/bin/sh\nset -e\n' + hook.read_text())
+            fake.chmod(0o700)
+            result = subprocess.run([runner], capture_output=True, text=True, timeout=5,
+                                    env=dict(HOME=str(self.root), PATH=f'{self.root}:/usr/bin:/bin'))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, 'setup-ok\n')
 
     def test_untrusted_listener_receives_no_secrets(self):
         with socket.socket() as fake:
@@ -218,13 +225,78 @@ open_shell() { echo shell; }
         result = shell('network_down() { :; }; main stop worker', self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_worker_and_seed_role_cannot_be_interchanged(self):
+        settings = profile(self.root, agent_proxy=dict(github=True))
+        program = '''check() { :; }
+select_base() { image_pool=$repo/pool; }
+reserve_network() { :; }
+network_down() { :; }
+start() { echo boot; }
+prepare_base() { echo sealed; }
+proxy_command() { echo "proxy-$1"; }
+'''
+        worker = self.root / 'state/instances/worker'
+        worker.mkdir(parents=True)
+        (worker / 'profile.json').write_text(json.dumps(settings))
+        (worker / 'ready').touch()
+        # A missing optional marker must not let a worker into the base pool.
+        result = shell(program + 'main base worker', self.root)
+        self.assertNotIn('sealed', result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        result = shell(program + 'main stop worker', self.root)
+        self.assertIn('proxy-stop', result.stdout)
+        result = shell(program + 'main base seed', self.root, settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('proxy-', result.stdout)
+        os.environ['MICROVM_AGENT_PROXY'] = 'seed:github'
+        for action in ('start', 'setup', 'ssh', 'run', 'codex'):
+            result = shell(program + f'main {action} seed', self.root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('proxy-', result.stdout)
+
+    def test_failed_partial_worker_cannot_skip_setup(self):
+        settings = profile(self.root, agent_proxy=dict(github=True))
+        state = self.root / 'state/instances/partial'
+        state.mkdir(parents=True)
+        (state / 'profile.json').write_text(json.dumps(settings))
+        (state / 'proxy-worker').touch()
+        os.environ['MICROVM_AGENT_PROXY'] = 'partial:github'
+        result = shell('''check() { :; }
+start() { echo boot; }
+proxy_command() { echo transfer; }
+main start partial''', self.root)
+        self.assertNotIn('transfer', result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('setup', result.stderr)
+
+    def test_missing_profile_does_not_adopt_an_existing_guest(self):
+        os.environ['MICROVM_AGENT_PROXY'] = 'old:github'
+        state = self.root / 'state/instances/old'
+        state.mkdir(parents=True)
+        (state / 'ready').touch()
+        program = '''check() { :; }
+reserve_network() { :; }
+start() { echo boot; }
+proxy_command() { echo transfer; }
+open_shell() { :; }
+'''
+        result = shell(program + 'main run old', self.root,
+                       profile(self.root, agent_proxy=dict(github=True)))
+        self.assertNotIn('transfer', result.stdout)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((state / 'profile.json').exists())
+        (state / 'proxy-worker').touch()
+        result = shell(program + 'main run old', self.root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((state / 'profile.json').exists())
+
     def listen(self):
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
         sock.listen()
         self.addCleanup(sock.close)
         port = sock.getsockname()[1]
-        (self.root / 'listener').write_text(f'0100007F:{port:04X} {os.fstat(sock.fileno()).st_ino}\n')
+        (self.root / 'listener').write_text(f'0100007F:{port:04X} {os.fstat(sock.fileno()).st_ino} 127.0.0.1:{port}\n')
         return sock
 
     def test_guest_install_and_refresh(self):
@@ -270,7 +342,8 @@ open_shell() { echo shell; }
 
     def test_wrapper_arguments_signals_and_environment(self):
         listener = self.listen()
-        with patch.object(proxy_guest, 'ROOT', self.root):
+        self.file('github.addr', f'127.0.0.1:{listener.getsockname()[1]}'.encode())
+        with patch.multiple(proxy_guest, ROOT=self.root, CLIENT=self.client):
             wrapper = self.file('gh', proxy_guest.wrapper('gh').replace(b'/usr/bin/gh', b'/usr/bin/true'))
         wrapper.chmod(0o700)
         fake = self.root / 'ap'
@@ -293,7 +366,7 @@ exit 42
 
     @unittest.skipUnless(os.getenv('MICROVM_TEST_AP'), 'set MICROVM_TEST_AP to a disposable ap binary')
     def test_real_ap(self):
-        self.listen()
+        listener = self.listen()
         binary = Path(os.environ['MICROVM_TEST_AP'])
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
@@ -315,7 +388,7 @@ http:
                 proxy.gateway(*proxy.client(['http']))
         finally:
             ap('stop')
-        self.file('github.addr', b'127.0.0.1:3134')
+        addr = self.file('github.addr', f'127.0.0.1:{listener.getsockname()[1]}'.encode())
         self.file('github.pem', b'unused for local commands')
         self.file('github.password', b'ab' * 32)
         (self.root / 'ap').symlink_to(binary)
@@ -330,6 +403,29 @@ http:
         for args in (['init', '-q'], ['commit', '--allow-empty', '-qm', 'a b'], ['status', '--short']):
             subprocess.run(['git', *args], cwd=self.root, env=env, check=True,
                            timeout=5, capture_output=True)
+        # Exercise real ap git for a transport command without dialing a remote.
+        remote = 'https://github.com/owner/repo'
+        self.assertEqual(subprocess.check_output(['git', '-C', self.root, 'ls-remote', '--get-url', remote],
+                                                env=env, timeout=5, text=True).strip(), remote)
+        with self.subTest('local clone'):
+            clone = self.root / 'clone'
+            result = subprocess.run(['git', 'clone', self.root, clone], cwd=self.root,
+                                    env=env, timeout=5, capture_output=True)
+            self.assertEqual(result.returncode, 0)
+            self.assertTrue((clone / '.git').is_dir())
+        with self.subTest('alternate index'):
+            (self.root / 'sample').write_text('worktree')
+            alternate = self.root / 'alternate'
+            subprocess.run(['git', 'add', 'sample'], env=dict(env, GIT_INDEX_FILE=str(alternate)),
+                           cwd=self.root, check=True, timeout=5)
+            self.assertTrue(alternate.is_file())
+            self.assertEqual(subprocess.check_output(['/usr/bin/git', 'ls-files'], env=env, cwd=self.root), b'')
+        with self.subTest('address must match the verified listener'):
+            addr.write_bytes(b'127.0.0.1:1')
+            result = subprocess.run(['git', 'ls-remote', '--get-url', 'https://github.com/owner/repo'],
+                                    cwd=self.root, env=env, capture_output=True, timeout=5)
+            addr.write_bytes(f'127.0.0.1:{listener.getsockname()[1]}'.encode())
+            self.assertNotEqual(result.returncode, 0)
         # Execute a disposable stand-in for gh through the real ap lookup.
         gh = self.root / 'gh'
         tools = self.root / 'stock'

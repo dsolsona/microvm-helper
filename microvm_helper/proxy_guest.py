@@ -93,12 +93,45 @@ def write(path, data, mode, uid=0, managed=False):
             Path(out.name).unlink(missing_ok=True)
 
 
+# Keep repository-local operations out of the CONNECT credential environment.
+# ap intentionally drops variables such as GIT_INDEX_FILE and GIT_WORK_TREE.
+LOCAL_GIT = '''local_git() {
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            -C|-c|--git-dir|--work-tree) shift 2 || return 1 ;;
+            --git-dir=*|--work-tree=*|--no-pager|--no-optional-locks|-P) shift ;;
+            add|commit|status|diff|diff-index|diff-files|log|show|blame|reflog) return 0 ;;
+            branch|switch|checkout|restore|reset|rm|mv|stash|worktree|config|init|tag|clean) return 0 ;;
+            rev-parse|ls-files|ls-tree|write-tree|read-tree|update-index|bundle) return 0 ;;
+            merge|rebase|cherry-pick|revert|apply) return 0 ;;
+            clone)
+                case "$2" in
+                    /*|./*|../*|file:///*) return 0 ;;
+                    *) return 1 ;;
+                esac ;;
+            *) return 1 ;;
+        esac
+    done
+    return 1
+}
+if local_git "$@"; then
+    # Prevent implicit network fetches, including in partial clones.
+    export GIT_ALLOW_PROTOCOL=file
+    exec /usr/bin/git "$@"
+fi
+'''
+
+
 def wrapper(tool):
     # ap uses LookPath and exec. Keep stock git first for gh and Git subprocesses.
     return f'''#!/bin/sh
-# A lost tunnel must not send the local password to a replacement listener.
-/usr/bin/awk 'NR == FNR {{address=$1; inode=$2; next}} $4 == "0A" && $2 == address && $10 == inode {{ok=1}}
-END {{exit !ok}}' {ROOT}/listener /proc/net/tcp || {{
+{LOCAL_GIT if tool == 'git' else ''}# A lost tunnel must not send the local password to a replacement listener.
+read -r address inode endpoint < {ROOT}/listener &&
+    test -f {CLIENT}/github.addr && test ! -L {CLIENT}/github.addr &&
+    printf %s "$endpoint" | /usr/bin/cmp -s - {CLIENT}/github.addr &&
+    /usr/bin/awk -v addr="$address" -v ino="$inode" '
+        $4 == "0A" && $2 == addr && $10 == ino {{ok=1}}
+        END {{exit !ok}}' /proc/net/tcp || {{
     echo "GitHub forward unavailable, reconnect the worker" >&2
     exit 1
 }}
@@ -121,7 +154,7 @@ export NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1
         directory(ROOT)
         directory(CLIENT, user.pw_uid, 0o700)
         port = ports['github']
-        write(ROOT / 'listener', f'0100007F:{port:04X} {sockets[port]}\n'.encode(), 0o644)
+        write(ROOT / 'listener', f'0100007F:{port:04X} {sockets[port]} 127.0.0.1:{port}\n'.encode(), 0o644)
         if binary:
             write(ROOT / 'ap', binary, 0o755)
         for name in ('github.addr', 'github.pem', 'github.password'):

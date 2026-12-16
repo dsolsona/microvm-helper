@@ -90,6 +90,7 @@ class SSHTests(unittest.TestCase):
                 state = Path(tmp) / name
                 state.mkdir()
                 stack.enter_context(server(state))
+                pinned = (state / 'known_hosts').read_text()
                 guest = port()
                 stack.enter_context(patch.dict(proxy.PORTS, http=guest))
                 tunnel = proxy.Tunnel(state)
@@ -115,9 +116,18 @@ class SSHTests(unittest.TestCase):
                 self.assertIsNot(first, tunnel.process)
                 orphan = tunnel.process
                 tunnel.path.unlink()
+                # Provisioning must never fall back to a different connection.
+                self.assertNotEqual(tunnel.command('root', 'true').returncode, 0)
                 tunnel.ensure(targets)
                 self.assertIsNotNone(orphan.poll())
                 workers.append((tunnel, guest))
+            # A cached connection must not outlive a change in guest trust.
+            (state / 'known_hosts').write_text('')
+            with self.assertRaisesRegex(ValueError, 'reverse forward'):
+                tunnel.ensure(targets)
+            self.assertFalse(tunnel.path.exists())
+            (state / 'known_hosts').write_text(pinned)
+            tunnel.ensure(targets)
             workers[0][0].stop()
             self.assertIsNotNone(workers[1][0].inspect(targets))
             workers[1][0].stop()
