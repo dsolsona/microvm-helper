@@ -11,7 +11,7 @@ name=
 image_pool=
 repo=$PWD
 base_key=
-docker=0 codex=0 tern=0 github_auth=0 codex_auth=0
+docker=0 codex=0 tern=0 github_auth=0 codex_auth=0 proxy_http=0 proxy_github=0
 default_cpus=2 default_memory_mib=4096 default_disk_gib=20
 if [[ -n ${MICROVM_PROFILE:-} ]]; then
     settings=$("$python" "$lib/config.py" shell) || exit 1
@@ -904,7 +904,7 @@ GUEST
         ssh_guest dev 'test -z "$(docker container ls -aq)" || { echo "Base hook must remove all containers before sealing" >&2; exit 1; }
 printf "Retained Docker cache volumes:\n"; docker volume ls'
     fi
-    if (( github_auth )); then ensure_github_cli; fi
+    if (( github_auth || proxy_github )); then ensure_github_cli; fi
     if (( tern )); then install_tern_runtime; fi
     local image fingerprint
     fingerprint=$(dependency_fingerprint host)

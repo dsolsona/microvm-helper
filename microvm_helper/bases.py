@@ -37,7 +37,7 @@ def migrate(pool, source, definition):
 
 def record(image, definition, seed, profile):
     tools = {key: profile[key] for key in ('docker', 'codex', 'tern')}
-    tools['github_cli'] = profile['github_auth']
+    tools['github_cli'] = profile['github_auth'] or profile.get('agent_proxy', {}).get('github', False)
     manifest = dict(definition=definition, seed=seed, repo=Path(profile['repo']).name,
                     created_at=datetime.now(timezone.utc).isoformat(),
                     packages=sorted(set(profile['packages'])),
