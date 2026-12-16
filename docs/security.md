@@ -26,6 +26,13 @@ stdin. No token is placed in argv or printed. It inherits the host token's scope
 Git author settings and a credential-free GitHub HTTPS origin are copied. Other
 origin hosts are omitted. Configure them inside the guest if needed.
 
+## Gateway sharing
+
+[Agent-proxy](agent-proxy.md) can expose selected host loopback services
+through worker SSH reverse forwards. Every process in an approved VM shares
+the gateway's privileges. The local GitHub CONNECT password is sensitive.
+HTTP audit covers clients that use the proxy. Direct traffic remains possible.
+
 ## Network access
 
 Networking uses owned TAPs `mvfcN`, firewall chains `MVFC_N` and separate /30

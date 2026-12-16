@@ -18,7 +18,9 @@ class ConfigurationTests(unittest.TestCase):
         spec.loader.exec_module(self.config)
 
     def test_profiles_validate_before_any_vm_side_effect(self):
-        invalid = ('typo = true', 'codex = "yes"', 'packages = ["--allow-unauthenticated"]',
+        invalid = ('agent_proxy = true', '[agent_proxy]\nhttp = 1', '[agent_proxy]\ngithub = "yes"',
+                   '[agent_proxy]\npath = "/tmp"', 'github_auth = true\n[agent_proxy]\ngithub = true',
+                   'typo = true', 'codex = "yes"', 'packages = ["--allow-unauthenticated"]',
                    'packages = ["git; touch /tmp/no"]', 'dependencies = ["../outside"]',
                    'tern = true', '[vm]\ncpus = true', '[vm]\ncpus = 0',
                    '[hooks]\nbase = "../../outside"', '[hooks]\nhost = "base.sh"')
@@ -30,6 +32,20 @@ class ConfigurationTests(unittest.TestCase):
                 (repo / '.microvm.d/config.toml').write_text(text)
                 with self.subTest(text=text), self.assertRaises(ValueError):
                     self.config.load(repo)
+
+    def test_proxy_base_identity_tracks_only_installed_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+            (repo / '.microvm.d').mkdir()
+            plain = self.config.load(repo)
+            self.assertEqual(plain.pop('agent_proxy'), dict(http=False, github=False))
+            key = self.config.fingerprint
+            self.assertEqual(key(plain), key(dict(plain, agent_proxy=dict(http=True))))
+            github = dict(plain, agent_proxy=dict(github=True))
+            self.assertNotEqual(key(plain), key(github))
+            self.assertEqual(key(dict(plain, github_auth=True)), key(github))
+            self.assertIn('proxy_github=0', self.config.shell(plain))
 
     def test_base_identity_survives_dependency_hook_and_source_edits(self):
         with tempfile.TemporaryDirectory() as directory:

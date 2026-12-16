@@ -127,8 +127,9 @@ removes the worker **including its collected results**.
 - [Review results locally or open a pull request](docs/results.md)
 - [Understand what a worker can access](docs/security.md)
 
-For a separate approach to keeping upstream credentials on the host, see
-[agent-proxy](https://github.com/dsolsona/agent-proxy). It requires its own setup.
+For HTTP auditing or GitHub App access with upstream credentials on the host,
+see [sharing an agent-proxy gateway](docs/agent-proxy.md). Each worker needs
+explicit host approval.
 
 ## Contributing
 

@@ -11,7 +11,7 @@ name=
 image_pool=
 repo=$PWD
 base_key=
-docker=0 codex=0 tern=0 github_auth=0 codex_auth=0
+docker=0 codex=0 tern=0 github_auth=0 codex_auth=0 proxy_http=0 proxy_github=0
 default_cpus=2 default_memory_mib=4096 default_disk_gib=20
 if [[ -n ${MICROVM_PROFILE:-} ]]; then
     settings=$("$python" "$lib/config.py" shell) || exit 1
@@ -371,9 +371,30 @@ remove_rule() {
     fi
 }
 
+proxy_ready=0
+proxy_pending=0
+
+proxy_command() {
+    "$python" -I "$lib/proxy.py" "$1" "$state" 9>&-
+}
+
+proxy_success() {
+    if (( proxy_pending )); then rm -f -- "$state/proxy-starting"; fi
+    proxy_pending=0
+}
+
+connect_proxy() {
+    if (( (proxy_http || proxy_github) && !proxy_ready )) && [[ ! -f $state/seed ]]; then
+        proxy_pending=1
+        proxy_command connect
+        proxy_ready=1
+    fi
+}
+
 start() {
     [[ -f $jail/vm.json ]] || fail 'run setup first'
     if ! running; then
+        proxy_ready=0
         sudo -v
         network_down
         # Jailer recreates its device nodes on every launch and rejects existing ones.
@@ -401,6 +422,10 @@ start() {
 }
 
 stop() {
+    if [[ -f $state/proxy-worker ]] ||
+            { (( proxy_http || proxy_github )) && [[ ! -f $state/seed ]]; }; then
+        proxy_command stop
+    fi
     if running; then
         # On x86, reboot=k exits the VMM after orderly shutdown; poweroff cannot exit it.
         # Talk directly to PID 1; minimal images need not run D-Bus/logind.
@@ -596,7 +621,9 @@ run_hook() {
     hook=$("$python" "$lib/config.py" "$1") || return 1
     [[ -n $hook ]] || return 0
     # Keep script input separate so subprocesses cannot consume later commands.
-    ssh_guest dev 'cd /home/dev/workspace/.worktrees/codex && export MICROVM_WORKSPACE=$PWD MICROVM_REPOS=/home/dev/repos && exec bash -e /dev/fd/3 3<&0 </dev/null' \
+    local prefix=
+    if [[ $1 == setup ]] && (( proxy_http )); then prefix='. /etc/profile.d/microvm-proxy.sh && '; fi
+    ssh_guest dev "${prefix}"'cd /home/dev/workspace/.worktrees/codex && export MICROVM_WORKSPACE=$PWD MICROVM_REPOS=/home/dev/repos && exec bash -e /dev/fd/3 3<&0 </dev/null' \
         < "$repo/.microvm.d/$hook"
 }
 
@@ -904,7 +931,10 @@ GUEST
         ssh_guest dev 'test -z "$(docker container ls -aq)" || { echo "Base hook must remove all containers before sealing" >&2; exit 1; }
 printf "Retained Docker cache volumes:\n"; docker volume ls'
     fi
-    if (( github_auth )); then ensure_github_cli; fi
+    if (( github_auth || proxy_github )); then ensure_github_cli; fi
+    if (( proxy_github )); then
+        ssh_guest root 'test -x /usr/bin/git && test -x /usr/bin/gh' || fail 'proxy GitHub requires stock /usr/bin/git and /usr/bin/gh'
+    fi
     if (( tern )); then install_tern_runtime; fi
     local image fingerprint
     fingerprint=$(dependency_fingerprint host)
@@ -979,6 +1009,7 @@ setup() {
     fi
     if (( codex )); then configure_guest_codex; fi
     if [[ ${1:-} != seed ]]; then
+        connect_proxy
         if (( codex_auth )); then
         local auth=${CODEX_HOME:-$HOME/.codex}/auth.json auth_status=0
         if [[ -s $auth ]]; then
@@ -1029,7 +1060,9 @@ else tmux has-session -t codex 2>/dev/null; fi' || session_status=$?
         ssh_guest dev 'umask 077; touch /home/dev/.codex/microvm-prompt.used
 test -e /home/dev/.codex/microvm-prompt.txt || : > /home/dev/.codex/microvm-prompt.txt'
     fi
-    ssh_guest dev bash -s <<'GUEST'
+    local -a runner_args=()
+    if (( proxy_http )); then runner_args=(-- http); fi
+    ssh_guest dev bash -s "${runner_args[@]}" <<'GUEST'
 set -euo pipefail
 cat > /home/dev/.codex/microvm-run <<'RUNNER'
 #!/usr/bin/env bash
@@ -1043,6 +1076,9 @@ fi
 exec codex --sandbox danger-full-access --ask-for-approval never \
     -c 'projects."/home/dev/workspace".trust_level="trusted"' "${args[@]}"
 RUNNER
+if [[ ${1:-} == http ]]; then
+    sed -i '3i. /etc/profile.d/microvm-proxy.sh' /home/dev/.codex/microvm-run
+fi
 chmod 700 /home/dev/.codex/microvm-run
 if [[ -f /home/dev/.codex/microvm-terminal-tern ]]; then
     python3 /usr/local/lib/microvm-tern/session.py launch
@@ -1075,7 +1111,9 @@ GUEST
 
 collect_one() {
     local checkout=$1 label=$2 results=$3
-    ssh_guest dev "env MICROVM_SOURCE=$checkout MICROVM_EXPORT=/home/dev/.codex/microvm-export/$label bash -s" <<'GUEST'
+    local stock_path=
+    if (( proxy_github )); then stock_path='PATH=/usr/bin:/bin '; fi
+    ssh_guest dev "env ${stock_path}MICROVM_SOURCE=$checkout MICROVM_EXPORT=/home/dev/.codex/microvm-export/$label bash -s" <<'GUEST'
 set -euo pipefail
 mkdir -p "$MICROVM_EXPORT"
 cd "$MICROVM_SOURCE/.worktrees/codex"
@@ -1164,6 +1202,7 @@ main() {
     repo=$source
     if [[ $action == status ]]; then
         if running; then printf '%s: Guest running.\n' "$name"; else printf '%s: Guest stopped.\n' "$name"; fi
+        if [[ -f $state/proxy-worker && -f $state/profile.json ]]; then proxy_command status; fi
         return
     fi
     if (( auto_name == 0 )) && [[ $action != check ]]; then
@@ -1175,6 +1214,16 @@ main() {
         export MICROVM_PROFILE
         settings=$("$python" "$lib/config.py" shell) || return 1
         eval "$settings"
+    fi
+    if (( proxy_http || proxy_github )) && [[ $action =~ ^(run|setup|start|ssh|codex)$ ]]; then
+        [[ ! -f $state/seed ]] || fail 'this is a base seed without gateway access, use a fresh worker NAME'
+        (( name_given )) || fail 'agent-proxy requires an explicit worker NAME'
+        [[ $action != start || -f $state/ready ]] || fail "finish microvm setup $name before starting this proxy worker"
+        local modes=
+        if (( proxy_http )); then modes=http; fi
+        if (( proxy_github )); then modes=${modes:+http,}github; fi
+        [[ ${MICROVM_AGENT_PROXY:-} == "$name:$modes" ]] ||
+            fail "review gateway access and set MICROVM_AGENT_PROXY=$name:$modes for this worker"
     fi
     if [[ $action == run ]]; then
         (( codex == 1 || prompt_given == 0 )) || fail '--prompt requires codex = true'
@@ -1213,13 +1262,43 @@ Run: $base_command"
     chmod 700 "$state"
     exec 9> "$state/lock"
     flock -n 9 || fail 'another launcher command is running'
+    if [[ $action != base && -f $state/profile.json && $(cat "$state/profile.json") != "$MICROVM_PROFILE" ]]; then
+        fail 'worker profile changed while acquiring the lock, retry the command'
+    fi
+    # A lost profile is not permission to adopt an existing disk into a
+    # different project or silently drop an approved worker's saved modes.
+    if [[ $action =~ ^(setup|run|start|ssh|codex)$ ]]; then
+        if [[ -e $state/proxy-worker ]] && ! (( proxy_http || proxy_github )); then
+            fail 'proxy worker profile missing or inconsistent, restore it or use a fresh NAME'
+        fi
+        if (( proxy_http || proxy_github )) && [[ ! -f $state/profile.json &&
+                ( -e $state/ready || -e $state/image-prepared || -e $state/ssh_config || -d $jail ) ]]; then
+            fail 'cannot share a gateway with an existing worker without its saved profile'
+        fi
+    fi
     if [[ $action != delete ]]; then
         trap 'worker_exit_status=$?
+if (( proxy_pending )) && [[ -f $state/proxy-starting ]]; then
+    proxy_command stop || true
+fi
 if (( worker_exit_status != 0 )); then
     printf "Worker %s: command failed; state preserved.\nInspect: microvm status %s\n" "$name" "$name" >&2
 fi' EXIT
     fi
     if [[ $action == setup || $action == run || $action == base ]]; then
+        if [[ $action == base ]]; then
+            [[ ! -e $state/proxy-worker && ! -e $state/proxy.pid && ! -S $state/proxy.sock ]] ||
+                fail 'cannot seal a proxy worker as a base, use a fresh seed'
+            if [[ -f $state/profile.json && ! -f $state/seed ]]; then
+                local saved_proxy
+                saved_proxy=$("$python" -I "$lib/config.py" proxy-enabled "$state/profile.json")
+                (( !saved_proxy )) || fail 'cannot seal a proxy worker as a base, use a fresh seed'
+            elif (( proxy_http || proxy_github )) && [[ ! -e $state/seed ]]; then
+                ( set -C; : > "$state/seed" )
+            fi
+        elif (( proxy_http || proxy_github )) && [[ ! -e $state/proxy-worker ]]; then
+            ( set -C; : > "$state/proxy-worker" )
+        fi
         if [[ ! -f $state/profile.json ]]; then
             printf '%s\n' "$MICROVM_PROFILE" > "$state/profile.json"
             date -u '+%Y-%m-%dT%H:%M:%SZ' > "$state/created-at"
@@ -1227,14 +1306,21 @@ fi' EXIT
         reserve_network
     fi
     case "$action" in
-        setup) setup ;;
+        setup)
+            setup
+            if (( (proxy_http || proxy_github) && !proxy_ready )) && [[ ! -f $state/seed ]]; then
+                start
+                connect_proxy
+            fi
+            proxy_success ;;
         base) prepare_base ;;
-        start) start ;;
+        start) start; connect_proxy; proxy_success ;;
         stop) stop ;;
         delete) delete_instance ;;
         run)
             setup
             start
+            connect_proxy
             printf '\nWorker %s is running.\nShell: microvm ssh %s\n' "$name" "$name"
             if (( codex )); then printf 'Codex: microvm codex %s\n' "$name"; fi
             printf 'Stop: microvm stop %s\n\n' "$name"
@@ -1242,6 +1328,7 @@ fi' EXIT
                 if (( tern )); then check_legacy_agent; prepare_tern; fi
                 launch_agent
             fi
+            proxy_success
             flock -u 9
             if (( tern )); then connect_tern
             elif (( codex )); then attach_tmux
@@ -1254,16 +1341,19 @@ fi' EXIT
         ssh|codex)
             [[ -f $state/ready ]] || fail 'run setup first'
             start
+            connect_proxy
             if [[ $action == codex ]] && (( tern )); then
                 check_legacy_agent
                 prepare_tern
                 launch_agent
+                proxy_success
                 flock -u 9
                 connect_tern
                 return
             fi
             if [[ $action == codex ]]; then launch_agent; elif (( codex )); then configure_guest_codex; fi
             # Interactive sessions must not hold the lifecycle lock.
+            proxy_success
             flock -u 9
             if [[ $action == ssh ]]; then open_shell; else attach_tmux; fi
             ;;

@@ -99,3 +99,67 @@ using reflink-capable test storage; there are no skips in that run.
 Existing `disk_gib = 80` configuration entries remain explicit settings. Change
 those entries to 20 before building a new 20 GiB definition. Old per-repository
 base directories are retained; build a shared generation to adopt the new layout.
+
+## Optional agent-proxy integration
+
+Reviewed the full branch from `4eea017` on 2026-12-16 in the development VM.
+With uv 0.13.16 on a temporary PATH, the default `make check` ran 72 tests
+in 15.052 seconds, with 66 passing and six skipped. With both opt-in tests
+enabled, 68 passed and four skipped in 19.161 seconds. All four remaining
+skips require reflinks unavailable on this filesystem. Both runs passed
+shell syntax and Tern checks. `git diff --check 4eea017` passed.
+
+To include the opt-in tests, use a disposable Linux guest with OpenSSH
+server, noninteractive guest sudo, OpenSSL, uv and independent temporary
+binaries. The SSH test starts loopback sshd with generated host and client
+keys and a temporary authorized keys file. Do not run this opt-in test on
+a production host.
+
+```sh
+MICROVM_TEST_SSHD=1 MICROVM_TEST_AP=/absolute/path/to/ap \
+  MICROVM_TEST_GH=/absolute/path/to/gh make check
+```
+
+The review rebuilt the client from agent-proxy `a7911a6` in a private
+temporary directory. The reference checkout stayed clean.
+
+```sh
+work=$(mktemp -d)
+CGO_ENABLED=0 GOPROXY=off go build -mod=readonly -o "$work/ap" ./cmd/ap
+```
+
+Ubuntu gh 2.45.0 was extracted to a temporary directory. Tests used the real managed
+HTTP daemon with isolated HOME and XDG paths. They exercised stock Git
+through the wrapper for init, commit, status, an alternate index and a
+local clone. The real ap client ran Git remote URL resolution without a
+network request, gh version and a stand-in gh that calls Git.
+A disposable CONNECT/TLS server tested the GitHub probe with process
+ownership mocked. A separate listener test verified refusal before
+sending a password. Two concurrent SSH masters exercised forwarding, lock
+release, conflict handling, interruption, missing and stale sockets, repair
+and cleanup. Three additional SSH runs passed without leftover fixture
+processes. Invalidating `known_hosts` forced a fresh SSH check.
+Removing the control socket prevented a fallback SSH command. Launcher
+fixtures covered approval, missing profiles, partial workers, seed selection,
+setup failure and the hook environment. Both Codex runner paths executed
+a fake Codex command with isolated environment variables and stubbed launchers.
+
+A separate dual-mode loopback smoke test redirected the installer to private
+temporary paths with disposable listeners, a test password and an offline
+certificate placeholder. Both installation passes succeeded. The second
+reused the binary, client files had mode 0600 and Git and gh version checks
+ran through the wrappers. A private tmux server ran a shell that sourced
+the generated profile script and checked the variables and both clients.
+This fixture used temporary tool paths and did not boot the Ubuntu image.
+
+No Firecracker boot, host networking changes, personal logins, keyring,
+live GitHub App, provider traffic or real Codex session were used. See the
+[host smoke test](agent-proxy.md#host-smoke-test) for the remaining VM check.
+
+Host verification on Python 3.14 initially saw a broken pipe in the
+disposable TLS server after the probe closed. Disabling TLS 1.3 session
+tickets in that fixture retained the assertion that the client sends no
+application data. The focused test then passed 30 consecutive runs.
+Host make check passed 70 of 72 tests, including the four reflink checks
+skipped in the guest. The two guest-only integration tests were skipped
+on the host. Tern checks passed.

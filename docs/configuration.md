@@ -47,6 +47,8 @@ The profile is data and the host never sources it as a shell script.
 | `tern` | `false` | Native guest Stencil Tern and automatic laptop attachment. Requires Codex |
 | `codex_auth` | `false` | Copy the host's file-based Codex login once. Requires Codex |
 | `github_auth` | `false` | Install `gh`, copy its host GitHub login and configure HTTPS Git |
+| `agent_proxy.http` | `false` | Request the host HTTP audit gateway |
+| `agent_proxy.github` | `false` | Request GitHub App access and stock gh. Conflicts with `github_auth` |
 | `dependencies` | `[]` | Legacy setting, accepted but ignored. Repo files never invalidate a base |
 | `repositories` | `{}` | Extra local Git checkouts, relative to this repo or absolute |
 | `hooks.base` | absent | Guest script relative to `.microvm.d/`, run during each base build |
@@ -54,6 +56,9 @@ The profile is data and the host never sources it as a shell script.
 | `vm.cpus` | `2` | 1–32 vCPUs |
 | `vm.memory_mib` | `4096` | 2,048–65,536 MiB |
 | `vm.disk_gib` | `20` | 16–1,024 GiB sparse disk for a new base |
+
+See [agent-proxy setup and host approval](agent-proxy.md) before requesting
+either gateway. An explicit worker name is required for these profiles.
 
 `VM_CPUS`, `VM_MEMORY_MIB` and `VM_DISK_GIB` override resource defaults. Clones
 inherit the base's disk size. An explicit disk override must match it. New workers

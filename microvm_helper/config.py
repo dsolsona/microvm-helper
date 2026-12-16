@@ -71,13 +71,21 @@ def load(repo):
     directory = repo / '.microvm.d'
     path = directory / 'config.toml'
     data = tomllib.loads(path.read_text()) if path.exists() else {}
-    known = set(FLAGS) | {'packages', 'dependencies', 'repositories', 'hooks', 'vm'}
+    known = set(FLAGS) | {'agent_proxy', 'packages', 'dependencies', 'repositories', 'hooks', 'vm'}
     if unknown := data.keys() - known:
         raise ValueError('unknown configuration: ' + ', '.join(sorted(unknown)))
     for flag in FLAGS:
         value = data.setdefault(flag, False)
         if type(value) is not bool:
             raise ValueError(f'{flag} must be true or false')
+    proxy = data.setdefault('agent_proxy', {})
+    if not isinstance(proxy, dict) or proxy.keys() - {'http', 'github'}:
+        raise ValueError('agent_proxy supports only http and github')
+    for mode in ('http', 'github'):
+        if type(proxy.setdefault(mode, False)) is not bool:
+            raise ValueError(f'agent_proxy.{mode} must be true or false')
+    if proxy['github'] and data['github_auth']:
+        raise ValueError('agent_proxy.github conflicts with github_auth')
     if data['tern'] and not data['codex']:
         raise ValueError('tern requires codex; disable both for a plain SSH guest')
     if data['codex_auth'] and not data['codex']:
@@ -125,7 +133,7 @@ def load(repo):
 
 def fingerprint(profile):
     settings = {key: profile[key] for key in ('docker', 'codex', 'tern')}
-    settings['github_cli'] = profile['github_auth']
+    settings['github_cli'] = profile['github_auth'] or profile.get('agent_proxy', {}).get('github', False)
     settings['packages'] = sorted(set(profile['packages']))
     settings['disk_gib'] = disk_capacity(profile)
     return hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
@@ -162,6 +170,8 @@ def legacy_base(profile):
 def shell(profile):
     values = {'repo': profile['repo']}
     values.update({key: str(int(profile[key])) for key in FLAGS})
+    for mode in ('http', 'github'):
+        values['proxy_' + mode] = str(int(profile.get('agent_proxy', {}).get(mode, False)))
     values.update({f'default_{key}': str(value) for key, value in profile['vm'].items()})
     return '\n'.join(f'{key}={shlex.quote(value)}' for key, value in values.items())
 
@@ -171,6 +181,8 @@ def main():
     action = sys.argv[1]
     if action == 'shell':
         print(shell(profile))
+    elif action == 'proxy-enabled':
+        print(int(any(profile.get('agent_proxy', {}).values())))
     elif action == 'fingerprint':
         print(fingerprint(profile))
     elif action == 'legacy-base':

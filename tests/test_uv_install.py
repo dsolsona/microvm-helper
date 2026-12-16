@@ -32,7 +32,8 @@ class UVInstallationTests(unittest.TestCase):
             run('uv', 'build', '--offline', '--out-dir', str(root / 'dist'), str(source))
             wheel, = (root / 'dist').glob('*.whl')
             with zipfile.ZipFile(wheel) as archive:
-                for asset in ('cli.py', 'config.py', 'help.py', 'launcher.sh', 'tern.py', 'tern_guest.py'):
+                for asset in ('cli.py', 'config.py', 'help.py', 'launcher.sh', 'proxy.py', 'proxy_guest.py',
+                              'tern.py', 'tern_guest.py'):
                     self.assertIn('microvm_helper/' + asset, archive.namelist())
                 metadata = archive.read('microvm_helper-0.1.0.dist-info/METADATA').decode()
                 self.assertNotIn('Requires-Dist:', metadata)
